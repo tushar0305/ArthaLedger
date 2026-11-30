@@ -1,0 +1,26 @@
+<resources>
+    <string name="app_name">Artha Ledger</string>
+    <string name="app_tagline">Personal Wealth, Lending &amp; Loan Command Center</string>
+    <string name="sign_in_with_google">Sign in with Google</string>
+    <string name="sign_in_subtitle">Your personal finance ledger is encrypted in transit and isolated to your private Google account.</string>
+    <string name="nav_overview">Overview</string>
+    <string name="nav_lending">Lending</string>
+    <string name="nav_loans">Loans &amp; EMIs</string>
+    <string name="nav_transactions">Transactions</string>
+    <string name="nav_income_expense">Income &amp; Expenses</string>
+    <string name="nav_accounts">Accounts &amp; Assets</string>
+    <string name="nav_planning">Future Planning</string>
+    <string name="nav_calendar">Calendar</string>
+    <string name="nav_reports">Reports</string>
+    <string name="nav_settings">Settings</string>
+    <string name="action_search">Search people, loans, transactions, accounts…</string>
+    <string name="pin_lock_title">Artha Ledger Locked</string>
+    <string name="pin_lock_subtitle">Enter your 4-digit security PIN to continue</string>
+    <string name="cd_app_logo">Artha Ledger emblem</string>
+    <string name="cd_auth_hero">Personal wealth overview banner</string>
+    <string name="cd_open_menu">Open navigation menu</string>
+    <string name="cd_global_search">Search finances</string>
+    <string name="cd_quick_add">Quick add financial record</string>
+    <string name="cd_close">Close</string>
+    <string name="cd_back">Navigate back</string>
+</resources>

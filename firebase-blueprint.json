@@ -1,0 +1,501 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Single-user profile, security lock, and app preferences",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Firebase Auth UID" },
+        "displayName": { "type": "string" },
+        "email": { "type": "string" },
+        "pinHash": { "type": "string" },
+        "pinSalt": { "type": "string" },
+        "appLockEnabled": { "type": "boolean" },
+        "sessionTimeoutMinutes": { "type": "integer" },
+        "themeMode": { "type": "string", "enum": ["SYSTEM", "LIGHT", "DARK"] },
+        "reminderLeadDays": { "type": "integer" },
+        "aiAssistantEnabled": { "type": "boolean" },
+        "aiDataDisclosureAccepted": { "type": "boolean" },
+        "lowBalanceAlertPaise": { "type": "integer" },
+        "notificationsEnabled": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["userId", "appLockEnabled", "sessionTimeoutMinutes", "themeMode", "reminderLeadDays", "createdAt", "updatedAt"]
+    },
+    "FinancialAccount": {
+      "title": "FinancialAccount",
+      "description": "Cash, bank account, fixed deposit, or manual asset holding",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["CASH", "SAVINGS", "SALARY", "OTHER_BANK", "FIXED_DEPOSIT", "LIQUID_ASSET", "GOLD", "MUTUAL_FUND", "STOCKS", "REAL_ESTATE", "BUSINESS_INVESTMENT", "INVESTMENT", "OTHER_ASSET"] },
+        "manualAsset": { "type": "boolean" },
+        "openingBalancePaise": { "type": "integer" },
+        "currentBalancePaise": { "type": "integer" },
+        "investedCapitalPaise": { "type": "integer" },
+        "realizedReturnsPaise": { "type": "integer" },
+        "fundingSourceLabel": { "type": "string" },
+        "maskedAccountNumber": { "type": "string" },
+        "valuationDateMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "archived": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "accountType", "manualAsset", "openingBalancePaise", "currentBalancePaise", "valuationDateMillis", "archived", "createdAt", "updatedAt"]
+    },
+    "BorrowerProfile": {
+      "title": "BorrowerProfile",
+      "description": "Person to whom money is lent",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "phone": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "createdAt", "updatedAt"]
+    },
+    "LendingRecord": {
+      "title": "LendingRecord",
+      "description": "Money lending contract with interest terms and history",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "borrowerId": { "type": "string" },
+        "borrowerName": { "type": "string" },
+        "principalPaise": { "type": "integer" },
+        "lendingDateMillis": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "BANK_TRANSFER", "OTHER"] },
+        "sourceAccountId": { "type": "string" },
+        "interestApplicable": { "type": "boolean" },
+        "interestRateBps": { "type": "integer" },
+        "ratePeriod": { "type": "string", "enum": ["MONTHLY", "YEARLY"] },
+        "interestType": { "type": "string", "enum": ["SIMPLE", "COMPOUND", "FIXED_MONTHLY", "FIXED_TOTAL", "NONE"] },
+        "fixedInterestPaise": { "type": "integer" },
+        "compoundingFrequency": { "type": "string", "enum": ["MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"] },
+        "repaymentType": { "type": "string", "enum": ["FULL", "PARTIAL", "MONTHLY_INSTALLMENTS", "FLEXIBLE"] },
+        "expectedRepaymentDateMillis": { "type": "integer" },
+        "repaymentFrequency": { "type": "string", "enum": ["ONE_TIME", "MONTHLY", "QUARTERLY", "FLEXIBLE"] },
+        "manualStatusOverride": { "type": "string" },
+        "statusOverrideReason": { "type": "string" },
+        "attachmentUri": { "type": "string" },
+        "notes": { "type": "string" },
+        "termHistory": { "type": "array" },
+        "statusHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "borrowerId", "borrowerName", "principalPaise", "lendingDateMillis", "paymentMethod", "interestApplicable", "interestRateBps", "ratePeriod", "interestType", "fixedInterestPaise", "compoundingFrequency", "repaymentType", "expectedRepaymentDateMillis", "repaymentFrequency", "createdAt", "updatedAt"]
+    },
+    "RepaymentRecord": {
+      "title": "RepaymentRecord",
+      "description": "Repayment received against a lending record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "lendingId": { "type": "string" },
+        "borrowerId": { "type": "string" },
+        "borrowerName": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "principalAllocatedPaise": { "type": "integer" },
+        "interestAllocatedPaise": { "type": "integer" },
+        "allocationType": { "type": "string", "enum": ["PRINCIPAL", "INTEREST", "PRINCIPAL_AND_INTEREST", "CUSTOM"] },
+        "repaymentDateMillis": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "BANK_TRANSFER", "OTHER"] },
+        "targetAccountId": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "notes": { "type": "string" },
+        "attachmentUri": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "lendingId", "borrowerId", "borrowerName", "amountPaise", "principalAllocatedPaise", "interestAllocatedPaise", "allocationType", "repaymentDateMillis", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "LoanRecord": {
+      "title": "LoanRecord",
+      "description": "Personal loan or EMI borrowing record",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "loanName": { "type": "string" },
+        "lenderName": { "type": "string" },
+        "category": { "type": "string", "enum": ["PERSONAL", "HOME", "CAR", "EDUCATION", "CREDIT_CARD_EMI", "CONSUMER_DURABLE", "BUSINESS", "INDIVIDUAL", "OTHER"] },
+        "originalPrincipalPaise": { "type": "integer" },
+        "disbursementDateMillis": { "type": "integer" },
+        "interestRateBps": { "type": "integer" },
+        "interestRateType": { "type": "string", "enum": ["FIXED", "FLOATING"] },
+        "calculationMethod": { "type": "string", "enum": ["REDUCING_BALANCE", "FLAT_RATE"] },
+        "tenureMonths": { "type": "integer" },
+        "emiAmountPaise": { "type": "integer" },
+        "emiStartDateMillis": { "type": "integer" },
+        "emiDueDay": { "type": "integer" },
+        "processingFeePaise": { "type": "integer" },
+        "otherChargesPaise": { "type": "integer" },
+        "paymentAccountId": { "type": "string" },
+        "status": { "type": "string", "enum": ["ACTIVE", "CLOSED", "FORECLOSED"] },
+        "attachmentUri": { "type": "string" },
+        "notes": { "type": "string" },
+        "modificationHistory": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "loanName", "lenderName", "category", "originalPrincipalPaise", "disbursementDateMillis", "interestRateBps", "interestRateType", "calculationMethod", "tenureMonths", "emiAmountPaise", "emiStartDateMillis", "emiDueDay", "processingFeePaise", "otherChargesPaise", "status", "createdAt", "updatedAt"]
+    },
+    "EmiPaymentRecord": {
+      "title": "EmiPaymentRecord",
+      "description": "Recorded EMI, partial EMI, prepayment, or foreclosure payment",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "loanId": { "type": "string" },
+        "loanName": { "type": "string" },
+        "emiNumber": { "type": "integer" },
+        "paymentType": { "type": "string", "enum": ["REGULAR_EMI", "PARTIAL_EMI", "EXTRA_PRINCIPAL", "FORECLOSURE", "SKIPPED"] },
+        "paymentDateMillis": { "type": "integer" },
+        "amountPaidPaise": { "type": "integer" },
+        "principalComponentPaise": { "type": "integer" },
+        "interestComponentPaise": { "type": "integer" },
+        "lateFeePaise": { "type": "integer" },
+        "paymentMethod": { "type": "string", "enum": ["CASH", "UPI", "BANK_TRANSFER", "AUTO_DEBIT", "OTHER"] },
+        "accountId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "loanId", "loanName", "emiNumber", "paymentType", "paymentDateMillis", "amountPaidPaise", "principalComponentPaise", "interestComponentPaise", "lateFeePaise", "paymentMethod", "createdAt", "updatedAt"]
+    },
+    "LedgerTransaction": {
+      "title": "LedgerTransaction",
+      "description": "Centralized financial ledger transaction",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "txType": { "type": "string", "enum": ["MONEY_LENT", "MONEY_RECEIVED", "PRINCIPAL_REPAID", "INTEREST_RECEIVED", "LOAN_DISBURSED", "EMI_PAID", "PRINCIPAL_PREPAID", "INTEREST_PAID", "INCOME_RECEIVED", "EXPENSE_PAID", "ACCOUNT_TRANSFER", "FEES_AND_CHARGES", "ADJUSTMENT"] },
+        "amountPaise": { "type": "integer" },
+        "principalPortionPaise": { "type": "integer" },
+        "interestPortionPaise": { "type": "integer" },
+        "category": { "type": "string" },
+        "dateMillis": { "type": "integer" },
+        "paymentMethod": { "type": "string" },
+        "accountId": { "type": "string" },
+        "toAccountId": { "type": "string" },
+        "relatedEntityId": { "type": "string" },
+        "relatedEntityName": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "recurring": { "type": "boolean" },
+        "recurringDay": { "type": "integer" },
+        "notes": { "type": "string" },
+        "attachmentUri": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "txType", "amountPaise", "principalPortionPaise", "interestPortionPaise", "category", "dateMillis", "paymentMethod", "recurring", "recurringDay", "createdAt", "updatedAt"]
+    },
+    "FinancialGoal": {
+      "title": "FinancialGoal",
+      "description": "Personal savings or debt freedom goal",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "category": { "type": "string", "enum": ["EMERGENCY_FUND", "SAVINGS", "LOAN_FREEDOM", "VEHICLE", "INVESTMENT", "OTHER"] },
+        "targetAmountPaise": { "type": "integer" },
+        "currentAmountPaise": { "type": "integer" },
+        "targetDateMillis": { "type": "integer" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "category", "targetAmountPaise", "currentAmountPaise", "targetDateMillis", "createdAt", "updatedAt"]
+    },
+    "FinancialReminder": {
+      "title": "FinancialReminder",
+      "description": "Calendar reminder or upcoming commitment",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "reminderType": { "type": "string", "enum": ["EMI_DUE", "REPAYMENT_EXPECTED", "INTEREST_COLLECTION", "RECURRING_BILL", "CUSTOM"] },
+        "dueDateMillis": { "type": "integer" },
+        "amountPaise": { "type": "integer" },
+        "leadDays": { "type": "integer" },
+        "relatedEntityId": { "type": "string" },
+        "relatedPersonName": { "type": "string" },
+        "completed": { "type": "boolean" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "reminderType", "dueDateMillis", "amountPaise", "leadDays", "completed", "createdAt", "updatedAt"]
+    },
+    "AuditLogEntry": {
+      "title": "AuditLogEntry",
+      "description": "Immutable financial modification audit trail",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "action": { "type": "string" },
+        "entityType": { "type": "string" },
+        "entityId": { "type": "string" },
+        "summary": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "action", "entityType", "entityId", "summary", "createdAt"]
+    },
+    "FinancialObligation": {
+      "title": "FinancialObligation",
+      "description": "Recurring or one-time bill, credit card, subscription, insurance, or rent obligation",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "category": { "type": "string", "enum": ["CREDIT_CARD", "LOAN_EMI", "ELECTRICITY", "INTERNET", "MOBILE", "INSURANCE", "RENT", "SUBSCRIPTION", "OTHER"] },
+        "amountPaise": { "type": "integer" },
+        "estimatedAmount": { "type": "boolean" },
+        "dueDateMillis": { "type": "integer" },
+        "frequency": { "type": "string", "enum": ["ONE_TIME", "MONTHLY", "QUARTERLY", "HALF_YEARLY", "YEARLY"] },
+        "paymentAccountId": { "type": "string" },
+        "status": { "type": "string", "enum": ["UPCOMING", "DUE_TODAY", "OVERDUE", "PAID", "SKIPPED", "CANCELLED"] },
+        "leadDays": { "type": "integer" },
+        "autoDetected": { "type": "boolean" },
+        "paymentHistory": { "type": "array" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "category", "amountPaise", "estimatedAmount", "dueDateMillis", "frequency", "status", "leadDays", "autoDetected", "createdAt", "updatedAt"]
+    },
+    "CategoryRule": {
+      "title": "CategoryRule",
+      "description": "User-learned merchant/keyword categorization rule",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "keyword": { "type": "string" },
+        "category": { "type": "string" },
+        "txDirection": { "type": "string", "enum": ["EXPENSE", "INCOME"] },
+        "matchCount": { "type": "integer" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "keyword", "category", "txDirection", "matchCount", "active", "createdAt", "updatedAt"]
+    },
+    "FinancialDocument": {
+      "title": "FinancialDocument",
+      "description": "Uploaded financial document with user-reviewed AI extraction metadata",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "docType": { "type": "string", "enum": ["BANK_STATEMENT", "LOAN_AGREEMENT", "PAYMENT_RECEIPT", "INVOICE", "CREDIT_CARD_STATEMENT", "INSURANCE", "INVESTMENT_STATEMENT", "TAX_DOCUMENT", "OTHER"] },
+        "fileUri": { "type": "string" },
+        "mimeType": { "type": "string" },
+        "extractedSummary": { "type": "string" },
+        "extractedAmountPaise": { "type": "integer" },
+        "extractedDateMillis": { "type": "integer" },
+        "extractedDueDateMillis": { "type": "integer" },
+        "extractedRateBps": { "type": "integer" },
+        "extractedEmiPaise": { "type": "integer" },
+        "extractedCounterparty": { "type": "string" },
+        "extractedCategory": { "type": "string" },
+        "reviewStatus": { "type": "string", "enum": ["PENDING_REVIEW", "CONFIRMED", "DISMISSED"] },
+        "linkedEntityType": { "type": "string" },
+        "linkedEntityId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "title", "docType", "extractedAmountPaise", "extractedDateMillis", "extractedDueDateMillis", "extractedRateBps", "extractedEmiPaise", "reviewStatus", "createdAt", "updatedAt"]
+    },
+    "CapitalAllocation": {
+      "title": "CapitalAllocation",
+      "description": "Traceable capital allocation and multi-hop fund lineage record linking funding sources to destinations",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "sourceType": { "type": "string", "enum": ["LOAN", "ACCOUNT", "SAVINGS", "INVESTMENT_REDEMPTION", "BORROWED_FUND", "INCOME", "ALLOCATION_RECYCLE"] },
+        "sourceId": { "type": "string" },
+        "sourceName": { "type": "string" },
+        "rootSourceType": { "type": "string", "enum": ["LOAN", "ACCOUNT", "SAVINGS", "INVESTMENT_REDEMPTION", "BORROWED_FUND", "INCOME", "ALLOCATION_RECYCLE"] },
+        "rootSourceId": { "type": "string" },
+        "rootSourceName": { "type": "string" },
+        "parentAllocationId": { "type": "string" },
+        "destinationType": { "type": "string", "enum": ["BUSINESS", "INVESTMENT", "LENDING", "BANK_SAVINGS", "PERSONAL_EXPENSE", "LOAN_REPAYMENT", "OTHER"] },
+        "destinationEntityId": { "type": "string" },
+        "destinationName": { "type": "string" },
+        "amountPaise": { "type": "integer" },
+        "returnedPrincipalPaise": { "type": "integer" },
+        "currentValuationPaise": { "type": "integer" },
+        "realizedReturnPaise": { "type": "integer" },
+        "returnMethod": { "type": "string", "enum": ["SIMPLE_INTEREST", "COMPOUND_INTEREST", "FIXED_RETURN", "ACTUAL_REALIZED", "VARIABLE_MARKET", "NONE"] },
+        "expectedReturnRateBps": { "type": "integer" },
+        "fixedExpectedReturnPaise": { "type": "integer" },
+        "allocationDateMillis": { "type": "integer" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PARTIALLY_RETURNED", "CLOSED", "RECYCLED", "WRITTEN_OFF"] },
+        "purpose": { "type": "string" },
+        "relatedLedgerTxId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "sourceType", "sourceId", "sourceName", "rootSourceType", "rootSourceId", "rootSourceName", "destinationType", "destinationName", "amountPaise", "returnedPrincipalPaise", "currentValuationPaise", "realizedReturnPaise", "returnMethod", "expectedReturnRateBps", "fixedExpectedReturnPaise", "allocationDateMillis", "status", "purpose", "createdAt", "updatedAt"]
+    },
+    "CapitalReturnEvent": {
+      "title": "CapitalReturnEvent",
+      "description": "Realized return, partial liquidation, capital contribution, valuation update, or EMI-funded-from-return event",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "allocationId": { "type": "string" },
+        "eventType": { "type": "string", "enum": ["RETURN_RECEIVED", "PRINCIPAL_LIQUIDATION", "CAPITAL_CONTRIBUTION", "VALUATION_UPDATE", "EMI_FUNDED_FROM_RETURN", "REINVESTMENT"] },
+        "amountPaise": { "type": "integer" },
+        "principalPortionPaise": { "type": "integer" },
+        "returnPortionPaise": { "type": "integer" },
+        "eventDateMillis": { "type": "integer" },
+        "targetAccountId": { "type": "string" },
+        "targetLoanId": { "type": "string" },
+        "notes": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "allocationId", "eventType", "amountPaise", "principalPortionPaise", "returnPortionPaise", "eventDateMillis", "createdAt", "updatedAt"]
+    },
+    "FinanceCategory": {
+      "title": "FinanceCategory",
+      "description": "User-managed transaction category with icon, color, group type, and subcategories",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "name": { "type": "string" },
+        "groupType": { "type": "string", "enum": ["EXPENSE", "INCOME", "FINANCIAL_ACTIVITY"] },
+        "iconKey": { "type": "string" },
+        "colorHex": { "type": "string" },
+        "subcategories": { "type": "array", "items": { "type": "string" } },
+        "isDefault": { "type": "boolean" },
+        "archived": { "type": "boolean" },
+        "sortOrder": { "type": "integer" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "name", "groupType", "iconKey", "colorHex", "subcategories", "isDefault", "archived", "sortOrder", "createdAt", "updatedAt"]
+    },
+    "SmsTransactionCandidate": {
+      "title": "SmsTransactionCandidate",
+      "description": "Financial SMS parsed transaction candidate for automatic recording or user review",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string" },
+        "messageFingerprint": { "type": "string" },
+        "senderAddress": { "type": "string" },
+        "bankName": { "type": "string" },
+        "maskedAccountDigits": { "type": "string" },
+        "matchedAccountId": { "type": "string" },
+        "matchedAccountName": { "type": "string" },
+        "detectedKind": { "type": "string", "enum": ["EXPENSE", "INCOME", "REFUND", "ACCOUNT_TRANSFER", "CREDIT_CARD_PAYMENT", "LOAN_EMI", "LOAN_DISBURSEMENT", "CASH_WITHDRAWAL", "INVESTMENT"] },
+        "lifecycleStatus": { "type": "string", "enum": ["COMPLETED", "PENDING", "FAILED", "REVERSED", "INFORMATIONAL"] },
+        "amountPaise": { "type": "integer" },
+        "availableBalancePaise": { "type": "integer" },
+        "merchantName": { "type": "string" },
+        "counterpartyName": { "type": "string" },
+        "paymentMethod": { "type": "string" },
+        "referenceId": { "type": "string" },
+        "transactionDateMillis": { "type": "integer" },
+        "suggestedCategory": { "type": "string" },
+        "suggestedSubcategory": { "type": "string" },
+        "categoryReason": { "type": "string" },
+        "description": { "type": "string" },
+        "confidenceScore": { "type": "integer" },
+        "aiEnhanced": { "type": "boolean" },
+        "reviewStatus": { "type": "string", "enum": ["AWAITING_REVIEW", "AUTO_RECORDED", "APPROVED", "DUPLICATE", "IGNORED"] },
+        "duplicateOfId": { "type": "string" },
+        "duplicateReason": { "type": "string" },
+        "linkedLedgerTxId": { "type": "string" },
+        "redactedEvidence": { "type": "string" },
+        "userCorrectedCategory": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["userId", "messageFingerprint", "senderAddress", "detectedKind", "lifecycleStatus", "amountPaise", "merchantName", "paymentMethod", "transactionDateMillis", "suggestedCategory", "categoryReason", "description", "confidenceScore", "aiEnhanced", "reviewStatus", "userCorrectedCategory", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "User profile, PIN lock hash, session timeout, AI preferences, and UI preferences"
+    },
+    "/users/{userId}/accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/FinancialAccount" },
+      "description": "Bank accounts, cash holdings, fixed deposits, and manual assets"
+    },
+    "/users/{userId}/borrowers/{borrowerId}": {
+      "schema": { "$ref": "#/entities/BorrowerProfile" },
+      "description": "People who borrow money from the user"
+    },
+    "/users/{userId}/lendings/{lendingId}": {
+      "schema": { "$ref": "#/entities/LendingRecord" },
+      "description": "Individual lending records with custom interest rules and history"
+    },
+    "/users/{userId}/repayments/{repaymentId}": {
+      "schema": { "$ref": "#/entities/RepaymentRecord" },
+      "description": "Repayment records allocated to principal and interest"
+    },
+    "/users/{userId}/loans/{loanId}": {
+      "schema": { "$ref": "#/entities/LoanRecord" },
+      "description": "Active and closed personal loans and EMI terms"
+    },
+    "/users/{userId}/emiPayments/{paymentId}": {
+      "schema": { "$ref": "#/entities/EmiPaymentRecord" },
+      "description": "EMI payments, partial EMIs, prepayments, and foreclosures"
+    },
+    "/users/{userId}/ledger/{entryId}": {
+      "schema": { "$ref": "#/entities/LedgerTransaction" },
+      "description": "Centralized global transaction ledger"
+    },
+    "/users/{userId}/goals/{goalId}": {
+      "schema": { "$ref": "#/entities/FinancialGoal" },
+      "description": "Personal financial goals"
+    },
+    "/users/{userId}/reminders/{reminderId}": {
+      "schema": { "$ref": "#/entities/FinancialReminder" },
+      "description": "Calendar commitments and reminder schedules"
+    },
+    "/users/{userId}/auditLogs/{logId}": {
+      "schema": { "$ref": "#/entities/AuditLogEntry" },
+      "description": "Immutable audit trail of financial changes"
+    },
+    "/users/{userId}/obligations/{obligationId}": {
+      "schema": { "$ref": "#/entities/FinancialObligation" },
+      "description": "Bills, credit cards, subscriptions, insurance, and recurring financial obligations"
+    },
+    "/users/{userId}/categoryRules/{ruleId}": {
+      "schema": { "$ref": "#/entities/CategoryRule" },
+      "description": "User-learned transaction categorization rules"
+    },
+    "/users/{userId}/documents/{documentId}": {
+      "schema": { "$ref": "#/entities/FinancialDocument" },
+      "description": "Uploaded financial documents and user-reviewed AI extractions"
+    },
+    "/users/{userId}/capitalAllocations/{allocationId}": {
+      "schema": { "$ref": "#/entities/CapitalAllocation" },
+      "description": "Capital flow allocations and multi-hop fund lineage records"
+    },
+    "/users/{userId}/capitalReturns/{returnId}": {
+      "schema": { "$ref": "#/entities/CapitalReturnEvent" },
+      "description": "Capital return, liquidation, contribution, and reinvestment events"
+    },
+    "/users/{userId}/categories/{categoryId}": {
+      "schema": { "$ref": "#/entities/FinanceCategory" },
+      "description": "User-managed transaction categories, subcategories, icons, and colors"
+    },
+    "/users/{userId}/smsCandidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/SmsTransactionCandidate" },
+      "description": "Detected financial SMS transaction candidates and review queue state"
+    }
+  }
+}

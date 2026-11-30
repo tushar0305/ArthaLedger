@@ -1,0 +1,695 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global safety net: default deny all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // ---- Global Primitives ----
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || data[key] == null || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isBoundedMapList(data, key, maxLen) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxLen &&
+        (data[key].size() == 0 || data[key][0] is map)
+      );
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptionalNonNegativeInt(data, key) {
+      return !(key in data) || (data[key] is int && data[key] >= 0);
+    }
+
+    function isOptionalInt(data, key) {
+      return !(key in data) || (data[key] is int);
+    }
+
+    // ---- Entity Validation Helpers ----
+
+    function isValidUserProfile(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        isOptionalString(data, 'displayName', 120) &&
+        isOptionalString(data, 'email', 200) &&
+        isOptionalString(data, 'pinHash', 128) &&
+        isOptionalString(data, 'pinSalt', 64) &&
+        data.appLockEnabled is bool &&
+        data.sessionTimeoutMinutes is int && data.sessionTimeoutMinutes >= 1 && data.sessionTimeoutMinutes <= 120 &&
+        data.themeMode is string && data.themeMode in ['SYSTEM', 'LIGHT', 'DARK'] &&
+        data.reminderLeadDays is int && data.reminderLeadDays >= 0 && data.reminderLeadDays <= 30 &&
+        isOptionalBool(data, 'aiAssistantEnabled') &&
+        isOptionalBool(data, 'aiDataDisclosureAccepted') &&
+        isOptionalNonNegativeInt(data, 'lowBalanceAlertPaise') &&
+        isOptionalBool(data, 'notificationsEnabled') &&
+        isOptionalBool(data, 'smsMonitoringEnabled') &&
+        (!('smsRecordingMode' in data) || (data.smsRecordingMode is string && data.smsRecordingMode in ['AUTOMATIC', 'REVIEW', 'MANUAL'])) &&
+        isOptionalBool(data, 'smsPreserveEvidence') &&
+        isOptionalNonNegativeInt(data, 'smsLastScanMillis') &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAccount(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        data.accountType is string && data.accountType in ['CASH', 'SAVINGS', 'SALARY', 'OTHER_BANK', 'CREDIT_CARD', 'WALLET', 'FIXED_DEPOSIT', 'LIQUID_ASSET', 'GOLD', 'MUTUAL_FUND', 'STOCKS', 'REAL_ESTATE', 'BUSINESS_INVESTMENT', 'INVESTMENT', 'OTHER_ASSET'] &&
+        data.manualAsset is bool &&
+        data.openingBalancePaise is int &&
+        data.currentBalancePaise is int &&
+        isOptionalNonNegativeInt(data, 'investedCapitalPaise') &&
+        isOptionalInt(data, 'realizedReturnsPaise') &&
+        isOptionalString(data, 'fundingSourceLabel', 120) &&
+        isOptionalString(data, 'maskedAccountNumber', 32) &&
+        data.valuationDateMillis is int && data.valuationDateMillis >= 0 &&
+        isOptionalString(data, 'notes', 500) &&
+        data.archived is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidBorrower(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+        isOptionalString(data, 'phone', 24) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLending(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.borrowerId is string && isValidId(data.borrowerId) &&
+        data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 80 &&
+        data.principalPaise is int && data.principalPaise > 0 &&
+        data.lendingDateMillis is int && data.lendingDateMillis >= 0 &&
+        data.paymentMethod is string && data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER', 'OTHER'] &&
+        isOptionalString(data, 'sourceAccountId', 128) &&
+        data.interestApplicable is bool &&
+        data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 100000 &&
+        data.ratePeriod is string && data.ratePeriod in ['MONTHLY', 'YEARLY'] &&
+        data.interestType is string && data.interestType in ['SIMPLE', 'COMPOUND', 'FIXED_MONTHLY', 'FIXED_TOTAL', 'NONE'] &&
+        data.fixedInterestPaise is int && data.fixedInterestPaise >= 0 &&
+        data.compoundingFrequency is string && data.compoundingFrequency in ['MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'] &&
+        data.repaymentType is string && data.repaymentType in ['FULL', 'PARTIAL', 'MONTHLY_INSTALLMENTS', 'FLEXIBLE'] &&
+        data.expectedRepaymentDateMillis is int && data.expectedRepaymentDateMillis >= 0 &&
+        data.repaymentFrequency is string && data.repaymentFrequency in ['ONE_TIME', 'MONTHLY', 'QUARTERLY', 'FLEXIBLE'] &&
+        isOptionalString(data, 'manualStatusOverride', 32) &&
+        isOptionalString(data, 'statusOverrideReason', 300) &&
+        isOptionalString(data, 'attachmentUri', 500) &&
+        isOptionalString(data, 'notes', 500) &&
+        isBoundedMapList(data, 'termHistory', 50) &&
+        isBoundedMapList(data, 'statusHistory', 50) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidRepayment(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.lendingId is string && isValidId(data.lendingId) &&
+        data.borrowerId is string && isValidId(data.borrowerId) &&
+        data.borrowerName is string && data.borrowerName.size() >= 1 && data.borrowerName.size() <= 80 &&
+        data.amountPaise is int && data.amountPaise > 0 &&
+        data.principalAllocatedPaise is int && data.principalAllocatedPaise >= 0 &&
+        data.interestAllocatedPaise is int && data.interestAllocatedPaise >= 0 &&
+        data.allocationType is string && data.allocationType in ['PRINCIPAL', 'INTEREST', 'PRINCIPAL_AND_INTEREST', 'CUSTOM'] &&
+        data.repaymentDateMillis is int && data.repaymentDateMillis >= 0 &&
+        data.paymentMethod is string && data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER', 'OTHER'] &&
+        isOptionalString(data, 'targetAccountId', 128) &&
+        isOptionalString(data, 'referenceId', 100) &&
+        isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'attachmentUri', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLoan(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.loanName is string && data.loanName.size() >= 1 && data.loanName.size() <= 80 &&
+        data.lenderName is string && data.lenderName.size() >= 1 && data.lenderName.size() <= 80 &&
+        data.category is string && data.category in ['PERSONAL', 'HOME', 'CAR', 'EDUCATION', 'CREDIT_CARD_EMI', 'CONSUMER_DURABLE', 'BUSINESS', 'INDIVIDUAL', 'OTHER'] &&
+        data.originalPrincipalPaise is int && data.originalPrincipalPaise > 0 &&
+        data.disbursementDateMillis is int && data.disbursementDateMillis >= 0 &&
+        data.interestRateBps is int && data.interestRateBps >= 0 && data.interestRateBps <= 100000 &&
+        data.interestRateType is string && data.interestRateType in ['FIXED', 'FLOATING'] &&
+        data.calculationMethod is string && data.calculationMethod in ['REDUCING_BALANCE', 'FLAT_RATE'] &&
+        data.tenureMonths is int && data.tenureMonths >= 1 && data.tenureMonths <= 480 &&
+        data.emiAmountPaise is int && data.emiAmountPaise > 0 &&
+        data.emiStartDateMillis is int && data.emiStartDateMillis >= 0 &&
+        data.emiDueDay is int && data.emiDueDay >= 1 && data.emiDueDay <= 31 &&
+        data.processingFeePaise is int && data.processingFeePaise >= 0 &&
+        data.otherChargesPaise is int && data.otherChargesPaise >= 0 &&
+        isOptionalString(data, 'paymentAccountId', 128) &&
+        data.status is string && data.status in ['ACTIVE', 'CLOSED', 'FORECLOSED'] &&
+        isOptionalString(data, 'attachmentUri', 500) &&
+        isOptionalString(data, 'notes', 500) &&
+        isBoundedMapList(data, 'modificationHistory', 50) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidEmiPayment(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.loanId is string && isValidId(data.loanId) &&
+        data.loanName is string && data.loanName.size() >= 1 && data.loanName.size() <= 80 &&
+        data.emiNumber is int && data.emiNumber >= 0 && data.emiNumber <= 600 &&
+        data.paymentType is string && data.paymentType in ['REGULAR_EMI', 'PARTIAL_EMI', 'EXTRA_PRINCIPAL', 'FORECLOSURE', 'SKIPPED'] &&
+        data.paymentDateMillis is int && data.paymentDateMillis >= 0 &&
+        data.amountPaidPaise is int && data.amountPaidPaise >= 0 &&
+        data.principalComponentPaise is int && data.principalComponentPaise >= 0 &&
+        data.interestComponentPaise is int && data.interestComponentPaise >= 0 &&
+        data.lateFeePaise is int && data.lateFeePaise >= 0 &&
+        data.paymentMethod is string && data.paymentMethod in ['CASH', 'UPI', 'BANK_TRANSFER', 'AUTO_DEBIT', 'OTHER'] &&
+        isOptionalString(data, 'accountId', 128) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidLedgerEntry(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.txType is string && data.txType in ['MONEY_LENT', 'MONEY_RECEIVED', 'PRINCIPAL_REPAID', 'INTEREST_RECEIVED', 'LOAN_DISBURSED', 'EMI_PAID', 'PRINCIPAL_PREPAID', 'INTEREST_PAID', 'INCOME_RECEIVED', 'EXPENSE_PAID', 'ACCOUNT_TRANSFER', 'FEES_AND_CHARGES', 'ADJUSTMENT'] &&
+        data.amountPaise is int && data.amountPaise > 0 &&
+        data.principalPortionPaise is int && data.principalPortionPaise >= 0 &&
+        data.interestPortionPaise is int && data.interestPortionPaise >= 0 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        isOptionalString(data, 'subcategory', 60) &&
+        data.dateMillis is int && data.dateMillis >= 0 &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        isOptionalString(data, 'accountId', 128) &&
+        isOptionalString(data, 'toAccountId', 128) &&
+        isOptionalString(data, 'relatedEntityId', 128) &&
+        isOptionalString(data, 'relatedEntityName', 100) &&
+        isOptionalString(data, 'referenceId', 100) &&
+        data.recurring is bool &&
+        data.recurringDay is int && data.recurringDay >= 0 && data.recurringDay <= 31 &&
+        isOptionalString(data, 'sourceType', 32) &&
+        isOptionalString(data, 'sourceFingerprint', 128) &&
+        isOptionalNonNegativeInt(data, 'confidenceScore') &&
+        isOptionalString(data, 'notes', 500) &&
+        isOptionalString(data, 'attachmentUri', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidGoal(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 100 &&
+        data.category is string && data.category in ['EMERGENCY_FUND', 'SAVINGS', 'LOAN_FREEDOM', 'VEHICLE', 'INVESTMENT', 'OTHER'] &&
+        data.targetAmountPaise is int && data.targetAmountPaise > 0 &&
+        data.currentAmountPaise is int && data.currentAmountPaise >= 0 &&
+        data.targetDateMillis is int && data.targetDateMillis >= 0 &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReminder(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.reminderType is string && data.reminderType in ['EMI_DUE', 'REPAYMENT_EXPECTED', 'INTEREST_COLLECTION', 'RECURRING_BILL', 'CUSTOM'] &&
+        data.dueDateMillis is int && data.dueDateMillis >= 0 &&
+        data.amountPaise is int && data.amountPaise >= 0 &&
+        data.leadDays is int && data.leadDays >= 0 && data.leadDays <= 30 &&
+        isOptionalString(data, 'relatedEntityId', 128) &&
+        isOptionalString(data, 'relatedPersonName', 100) &&
+        data.completed is bool &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidAuditLog(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 80 &&
+        data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 60 &&
+        data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128 &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 400 &&
+        isValidTimestamp(data.createdAt);
+    }
+
+    function isValidObligation(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+        data.category is string && data.category in ['CREDIT_CARD', 'LOAN_EMI', 'ELECTRICITY', 'INTERNET', 'MOBILE', 'INSURANCE', 'RENT', 'SUBSCRIPTION', 'OTHER'] &&
+        data.amountPaise is int && data.amountPaise >= 0 &&
+        data.estimatedAmount is bool &&
+        data.dueDateMillis is int && data.dueDateMillis >= 0 &&
+        data.frequency is string && data.frequency in ['ONE_TIME', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'YEARLY'] &&
+        isOptionalString(data, 'paymentAccountId', 128) &&
+        data.status is string && data.status in ['UPCOMING', 'DUE_TODAY', 'OVERDUE', 'PAID', 'SKIPPED', 'CANCELLED'] &&
+        data.leadDays is int && data.leadDays >= 0 && data.leadDays <= 30 &&
+        data.autoDetected is bool &&
+        isBoundedMapList(data, 'paymentHistory', 100) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategoryRule(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.keyword is string && data.keyword.size() >= 1 && data.keyword.size() <= 80 &&
+        data.category is string && data.category.size() >= 1 && data.category.size() <= 60 &&
+        isOptionalString(data, 'subcategory', 60) &&
+        data.txDirection is string && data.txDirection in ['EXPENSE', 'INCOME', 'FINANCIAL_ACTIVITY'] &&
+        isOptionalString(data, 'matchField', 24) &&
+        isOptionalString(data, 'ruleSource', 24) &&
+        data.matchCount is int && data.matchCount >= 0 &&
+        data.active is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCategory(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.name is string && data.name.size() >= 1 && data.name.size() <= 60 &&
+        data.groupType is string && data.groupType in ['EXPENSE', 'INCOME', 'FINANCIAL_ACTIVITY'] &&
+        data.iconKey is string && data.iconKey.size() >= 1 && data.iconKey.size() <= 40 &&
+        data.colorHex is string && data.colorHex.size() >= 4 && data.colorHex.size() <= 12 &&
+        data.subcategories is list && data.subcategories.size() <= 30 &&
+        data.isDefault is bool &&
+        data.archived is bool &&
+        data.sortOrder is int && data.sortOrder >= 0 &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidSmsCandidate(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.messageFingerprint is string && data.messageFingerprint.size() >= 8 && data.messageFingerprint.size() <= 128 &&
+        data.senderAddress is string && data.senderAddress.size() <= 64 &&
+        isOptionalString(data, 'bankName', 80) &&
+        isOptionalString(data, 'maskedAccountDigits', 16) &&
+        isOptionalString(data, 'matchedAccountId', 128) &&
+        isOptionalString(data, 'matchedAccountName', 80) &&
+        data.detectedKind is string && data.detectedKind in ['EXPENSE', 'INCOME', 'REFUND', 'ACCOUNT_TRANSFER', 'CREDIT_CARD_PAYMENT', 'LOAN_EMI', 'LOAN_DISBURSEMENT', 'CASH_WITHDRAWAL', 'INVESTMENT'] &&
+        data.lifecycleStatus is string && data.lifecycleStatus in ['COMPLETED', 'PENDING', 'FAILED', 'REVERSED', 'INFORMATIONAL'] &&
+        data.amountPaise is int && data.amountPaise >= 0 &&
+        (!('availableBalancePaise' in data) || data.availableBalancePaise == null || data.availableBalancePaise is int) &&
+        data.merchantName is string && data.merchantName.size() <= 120 &&
+        isOptionalString(data, 'counterpartyName', 120) &&
+        data.paymentMethod is string && data.paymentMethod.size() >= 1 && data.paymentMethod.size() <= 40 &&
+        isOptionalString(data, 'referenceId', 100) &&
+        data.transactionDateMillis is int && data.transactionDateMillis >= 0 &&
+        data.suggestedCategory is string && data.suggestedCategory.size() >= 1 && data.suggestedCategory.size() <= 60 &&
+        isOptionalString(data, 'suggestedSubcategory', 60) &&
+        data.categoryReason is string && data.categoryReason.size() <= 240 &&
+        data.description is string && data.description.size() <= 300 &&
+        data.confidenceScore is int && data.confidenceScore >= 0 && data.confidenceScore <= 100 &&
+        data.aiEnhanced is bool &&
+        data.reviewStatus is string && data.reviewStatus in ['AWAITING_REVIEW', 'AUTO_RECORDED', 'APPROVED', 'DUPLICATE', 'IGNORED'] &&
+        isOptionalString(data, 'duplicateOfId', 128) &&
+        isOptionalString(data, 'duplicateReason', 200) &&
+        isOptionalString(data, 'linkedLedgerTxId', 128) &&
+        isOptionalString(data, 'redactedEvidence', 400) &&
+        data.userCorrectedCategory is bool &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidDocument(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+        data.docType is string && data.docType in ['BANK_STATEMENT', 'LOAN_AGREEMENT', 'PAYMENT_RECEIPT', 'INVOICE', 'CREDIT_CARD_STATEMENT', 'INSURANCE', 'INVESTMENT_STATEMENT', 'TAX_DOCUMENT', 'OTHER'] &&
+        isOptionalString(data, 'fileUri', 500) &&
+        isOptionalString(data, 'mimeType', 100) &&
+        isOptionalString(data, 'extractedSummary', 1000) &&
+        data.extractedAmountPaise is int && data.extractedAmountPaise >= 0 &&
+        data.extractedDateMillis is int && data.extractedDateMillis >= 0 &&
+        data.extractedDueDateMillis is int && data.extractedDueDateMillis >= 0 &&
+        data.extractedRateBps is int && data.extractedRateBps >= 0 && data.extractedRateBps <= 100000 &&
+        data.extractedEmiPaise is int && data.extractedEmiPaise >= 0 &&
+        isOptionalString(data, 'extractedCounterparty', 120) &&
+        isOptionalString(data, 'extractedCategory', 60) &&
+        data.reviewStatus is string && data.reviewStatus in ['PENDING_REVIEW', 'CONFIRMED', 'DISMISSED'] &&
+        isOptionalString(data, 'linkedEntityType', 40) &&
+        isOptionalString(data, 'linkedEntityId', 128) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCapitalAllocation(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.sourceType is string && data.sourceType in ['LOAN', 'ACCOUNT', 'SAVINGS', 'INVESTMENT_REDEMPTION', 'BORROWED_FUND', 'INCOME', 'ALLOCATION_RECYCLE'] &&
+        data.sourceId is string && data.sourceId.size() >= 1 && data.sourceId.size() <= 128 &&
+        data.sourceName is string && data.sourceName.size() >= 1 && data.sourceName.size() <= 120 &&
+        data.rootSourceType is string && data.rootSourceType in ['LOAN', 'ACCOUNT', 'SAVINGS', 'INVESTMENT_REDEMPTION', 'BORROWED_FUND', 'INCOME', 'ALLOCATION_RECYCLE'] &&
+        data.rootSourceId is string && data.rootSourceId.size() >= 1 && data.rootSourceId.size() <= 128 &&
+        data.rootSourceName is string && data.rootSourceName.size() >= 1 && data.rootSourceName.size() <= 120 &&
+        isOptionalString(data, 'parentAllocationId', 128) &&
+        data.destinationType is string && data.destinationType in ['BUSINESS', 'INVESTMENT', 'LENDING', 'BANK_SAVINGS', 'PERSONAL_EXPENSE', 'LOAN_REPAYMENT', 'OTHER'] &&
+        isOptionalString(data, 'destinationEntityId', 128) &&
+        data.destinationName is string && data.destinationName.size() >= 1 && data.destinationName.size() <= 120 &&
+        data.amountPaise is int && data.amountPaise > 0 &&
+        data.returnedPrincipalPaise is int && data.returnedPrincipalPaise >= 0 &&
+        data.currentValuationPaise is int && data.currentValuationPaise >= 0 &&
+        data.realizedReturnPaise is int &&
+        data.returnMethod is string && data.returnMethod in ['SIMPLE_INTEREST', 'COMPOUND_INTEREST', 'FIXED_RETURN', 'ACTUAL_REALIZED', 'VARIABLE_MARKET', 'NONE'] &&
+        data.expectedReturnRateBps is int && data.expectedReturnRateBps >= 0 && data.expectedReturnRateBps <= 100000 &&
+        data.fixedExpectedReturnPaise is int && data.fixedExpectedReturnPaise >= 0 &&
+        data.allocationDateMillis is int && data.allocationDateMillis >= 0 &&
+        data.status is string && data.status in ['ACTIVE', 'PARTIALLY_RETURNED', 'CLOSED', 'RECYCLED', 'WRITTEN_OFF'] &&
+        data.purpose is string && data.purpose.size() <= 160 &&
+        isOptionalString(data, 'relatedLedgerTxId', 128) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidCapitalReturn(data, userId) {
+      return data.userId is string && data.userId == userId && data.userId.size() <= 128 &&
+        data.allocationId is string && isValidId(data.allocationId) &&
+        data.eventType is string && data.eventType in ['RETURN_RECEIVED', 'PRINCIPAL_LIQUIDATION', 'CAPITAL_CONTRIBUTION', 'VALUATION_UPDATE', 'EMI_FUNDED_FROM_RETURN', 'REINVESTMENT'] &&
+        data.amountPaise is int && data.amountPaise >= 0 &&
+        data.principalPortionPaise is int && data.principalPortionPaise >= 0 &&
+        data.returnPortionPaise is int &&
+        data.eventDateMillis is int && data.eventDateMillis >= 0 &&
+        isOptionalString(data, 'targetAccountId', 128) &&
+        isOptionalString(data, 'targetLoanId', 128) &&
+        isOptionalString(data, 'notes', 500) &&
+        isValidTimestamp(data.createdAt) &&
+        isValidTimestamp(data.updatedAt);
+    }
+
+    // ---- User Root Document ----
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().keys().hasAll(['userId', 'appLockEnabled', 'sessionTimeoutMinutes', 'themeMode', 'reminderLeadDays', 'createdAt', 'updatedAt']) &&
+        incoming().keys().hasOnly(['userId', 'displayName', 'email', 'pinHash', 'pinSalt', 'appLockEnabled', 'sessionTimeoutMinutes', 'themeMode', 'reminderLeadDays', 'aiAssistantEnabled', 'aiDataDisclosureAccepted', 'lowBalanceAlertPaise', 'notificationsEnabled', 'smsMonitoringEnabled', 'smsRecordingMode', 'smsPreserveEvidence', 'smsLastScanMillis', 'createdAt', 'updatedAt']);
+      allow update: if isOwner(userId) && isValidId(userId) &&
+        isValidUserProfile(incoming(), userId) &&
+        incoming().userId == existing().userId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'pinHash', 'pinSalt', 'appLockEnabled', 'sessionTimeoutMinutes', 'themeMode', 'reminderLeadDays', 'aiAssistantEnabled', 'aiDataDisclosureAccepted', 'lowBalanceAlertPaise', 'notificationsEnabled', 'smsMonitoringEnabled', 'smsRecordingMode', 'smsPreserveEvidence', 'smsLastScanMillis', 'updatedAt']);
+      allow delete: if isOwner(userId) && isValidId(userId);
+
+      // ---- Accounts & Manual Assets ----
+      match /accounts/{accountId} {
+        allow get: if isOwner(userId) && isValidId(accountId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(accountId) &&
+          isValidAccount(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'accountType', 'manualAsset', 'openingBalancePaise', 'currentBalancePaise', 'valuationDateMillis', 'archived', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'accountType', 'manualAsset', 'openingBalancePaise', 'currentBalancePaise', 'investedCapitalPaise', 'realizedReturnsPaise', 'fundingSourceLabel', 'maskedAccountNumber', 'valuationDateMillis', 'notes', 'archived', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(accountId) &&
+          isValidAccount(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'accountType', 'manualAsset', 'openingBalancePaise', 'currentBalancePaise', 'investedCapitalPaise', 'realizedReturnsPaise', 'fundingSourceLabel', 'maskedAccountNumber', 'valuationDateMillis', 'notes', 'archived', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(accountId);
+      }
+
+      // ---- Borrowers ----
+      match /borrowers/{borrowerId} {
+        allow get: if isOwner(userId) && isValidId(borrowerId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(borrowerId) &&
+          isValidBorrower(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'phone', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(borrowerId) &&
+          isValidBorrower(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'phone', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(borrowerId);
+      }
+
+      // ---- Lending Records ----
+      match /lendings/{lendingId} {
+        allow get: if isOwner(userId) && isValidId(lendingId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(lendingId) &&
+          isValidLending(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'borrowerId', 'borrowerName', 'principalPaise', 'lendingDateMillis', 'paymentMethod', 'interestApplicable', 'interestRateBps', 'ratePeriod', 'interestType', 'fixedInterestPaise', 'compoundingFrequency', 'repaymentType', 'expectedRepaymentDateMillis', 'repaymentFrequency', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'borrowerId', 'borrowerName', 'principalPaise', 'lendingDateMillis', 'paymentMethod', 'sourceAccountId', 'interestApplicable', 'interestRateBps', 'ratePeriod', 'interestType', 'fixedInterestPaise', 'compoundingFrequency', 'repaymentType', 'expectedRepaymentDateMillis', 'repaymentFrequency', 'manualStatusOverride', 'statusOverrideReason', 'attachmentUri', 'notes', 'termHistory', 'statusHistory', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(lendingId) &&
+          isValidLending(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().borrowerId == existing().borrowerId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['borrowerName', 'interestApplicable', 'interestRateBps', 'ratePeriod', 'interestType', 'fixedInterestPaise', 'compoundingFrequency', 'repaymentType', 'expectedRepaymentDateMillis', 'repaymentFrequency', 'manualStatusOverride', 'statusOverrideReason', 'attachmentUri', 'notes', 'termHistory', 'statusHistory', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(lendingId);
+      }
+
+      // ---- Repayments ----
+      match /repayments/{repaymentId} {
+        allow get: if isOwner(userId) && isValidId(repaymentId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(repaymentId) &&
+          isValidRepayment(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'lendingId', 'borrowerId', 'borrowerName', 'amountPaise', 'principalAllocatedPaise', 'interestAllocatedPaise', 'allocationType', 'repaymentDateMillis', 'paymentMethod', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'lendingId', 'borrowerId', 'borrowerName', 'amountPaise', 'principalAllocatedPaise', 'interestAllocatedPaise', 'allocationType', 'repaymentDateMillis', 'paymentMethod', 'targetAccountId', 'referenceId', 'notes', 'attachmentUri', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(repaymentId) &&
+          isValidRepayment(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().lendingId == existing().lendingId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'referenceId', 'attachmentUri', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(repaymentId);
+      }
+
+      // ---- Personal Loans ----
+      match /loans/{loanId} {
+        allow get: if isOwner(userId) && isValidId(loanId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(loanId) &&
+          isValidLoan(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'loanName', 'lenderName', 'category', 'originalPrincipalPaise', 'disbursementDateMillis', 'interestRateBps', 'interestRateType', 'calculationMethod', 'tenureMonths', 'emiAmountPaise', 'emiStartDateMillis', 'emiDueDay', 'processingFeePaise', 'otherChargesPaise', 'status', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'loanName', 'lenderName', 'category', 'originalPrincipalPaise', 'disbursementDateMillis', 'interestRateBps', 'interestRateType', 'calculationMethod', 'tenureMonths', 'emiAmountPaise', 'emiStartDateMillis', 'emiDueDay', 'processingFeePaise', 'otherChargesPaise', 'paymentAccountId', 'status', 'attachmentUri', 'notes', 'modificationHistory', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(loanId) &&
+          isValidLoan(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['loanName', 'lenderName', 'category', 'interestRateBps', 'interestRateType', 'tenureMonths', 'emiAmountPaise', 'emiDueDay', 'paymentAccountId', 'status', 'attachmentUri', 'notes', 'modificationHistory', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(loanId);
+      }
+
+      // ---- EMI Payments ----
+      match /emiPayments/{paymentId} {
+        allow get: if isOwner(userId) && isValidId(paymentId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(paymentId) &&
+          isValidEmiPayment(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'loanId', 'loanName', 'emiNumber', 'paymentType', 'paymentDateMillis', 'amountPaidPaise', 'principalComponentPaise', 'interestComponentPaise', 'lateFeePaise', 'paymentMethod', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'loanId', 'loanName', 'emiNumber', 'paymentType', 'paymentDateMillis', 'amountPaidPaise', 'principalComponentPaise', 'interestComponentPaise', 'lateFeePaise', 'paymentMethod', 'accountId', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(paymentId) &&
+          isValidEmiPayment(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().loanId == existing().loanId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(paymentId);
+      }
+
+      // ---- Global Transaction Ledger ----
+      match /ledger/{entryId} {
+        allow get: if isOwner(userId) && isValidId(entryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(entryId) &&
+          isValidLedgerEntry(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'txType', 'amountPaise', 'principalPortionPaise', 'interestPortionPaise', 'category', 'dateMillis', 'paymentMethod', 'recurring', 'recurringDay', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'txType', 'amountPaise', 'principalPortionPaise', 'interestPortionPaise', 'category', 'subcategory', 'dateMillis', 'paymentMethod', 'accountId', 'toAccountId', 'relatedEntityId', 'relatedEntityName', 'referenceId', 'recurring', 'recurringDay', 'sourceType', 'sourceFingerprint', 'confidenceScore', 'notes', 'attachmentUri', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(entryId) &&
+          isValidLedgerEntry(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['amountPaise', 'principalPortionPaise', 'interestPortionPaise', 'category', 'subcategory', 'dateMillis', 'paymentMethod', 'accountId', 'toAccountId', 'relatedEntityName', 'referenceId', 'recurring', 'recurringDay', 'sourceType', 'sourceFingerprint', 'confidenceScore', 'notes', 'attachmentUri', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(entryId);
+      }
+
+      // ---- Financial Goals ----
+      match /goals/{goalId} {
+        allow get: if isOwner(userId) && isValidId(goalId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(goalId) &&
+          isValidGoal(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'category', 'targetAmountPaise', 'currentAmountPaise', 'targetDateMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'category', 'targetAmountPaise', 'currentAmountPaise', 'targetDateMillis', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(goalId) &&
+          isValidGoal(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'targetAmountPaise', 'currentAmountPaise', 'targetDateMillis', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(goalId);
+      }
+
+      // ---- Calendar Reminders ----
+      match /reminders/{reminderId} {
+        allow get: if isOwner(userId) && isValidId(reminderId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(reminderId) &&
+          isValidReminder(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'reminderType', 'dueDateMillis', 'amountPaise', 'leadDays', 'completed', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'reminderType', 'dueDateMillis', 'amountPaise', 'leadDays', 'relatedEntityId', 'relatedPersonName', 'completed', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(reminderId) &&
+          isValidReminder(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'reminderType', 'dueDateMillis', 'amountPaise', 'leadDays', 'relatedEntityId', 'relatedPersonName', 'completed', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(reminderId);
+      }
+
+      // ---- Immutable Audit Trail ----
+      match /auditLogs/{logId} {
+        allow get: if isOwner(userId) && isValidId(logId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(logId) &&
+          isValidAuditLog(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'action', 'entityType', 'entityId', 'summary', 'createdAt']) &&
+          incoming().keys().hasOnly(['userId', 'action', 'entityType', 'entityId', 'summary', 'createdAt']);
+        allow update: if false;
+        allow delete: if false;
+      }
+
+      // ---- Bills & Financial Obligations ----
+      match /obligations/{obligationId} {
+        allow get: if isOwner(userId) && isValidId(obligationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(obligationId) &&
+          isValidObligation(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'category', 'amountPaise', 'estimatedAmount', 'dueDateMillis', 'frequency', 'status', 'leadDays', 'autoDetected', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'category', 'amountPaise', 'estimatedAmount', 'dueDateMillis', 'frequency', 'paymentAccountId', 'status', 'leadDays', 'autoDetected', 'paymentHistory', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(obligationId) &&
+          isValidObligation(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'amountPaise', 'estimatedAmount', 'dueDateMillis', 'frequency', 'paymentAccountId', 'status', 'leadDays', 'autoDetected', 'paymentHistory', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(obligationId);
+      }
+
+      // ---- Learned Category Rules ----
+      match /categoryRules/{ruleId} {
+        allow get: if isOwner(userId) && isValidId(ruleId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(ruleId) &&
+          isValidCategoryRule(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'keyword', 'category', 'txDirection', 'matchCount', 'active', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'keyword', 'category', 'subcategory', 'txDirection', 'matchField', 'ruleSource', 'matchCount', 'active', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(ruleId) &&
+          isValidCategoryRule(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['keyword', 'category', 'subcategory', 'txDirection', 'matchField', 'ruleSource', 'matchCount', 'active', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(ruleId);
+      }
+
+      // ---- Financial Documents ----
+      match /documents/{documentId} {
+        allow get: if isOwner(userId) && isValidId(documentId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(documentId) &&
+          isValidDocument(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'title', 'docType', 'extractedAmountPaise', 'extractedDateMillis', 'extractedDueDateMillis', 'extractedRateBps', 'extractedEmiPaise', 'reviewStatus', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'title', 'docType', 'fileUri', 'mimeType', 'extractedSummary', 'extractedAmountPaise', 'extractedDateMillis', 'extractedDueDateMillis', 'extractedRateBps', 'extractedEmiPaise', 'extractedCounterparty', 'extractedCategory', 'reviewStatus', 'linkedEntityType', 'linkedEntityId', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(documentId) &&
+          isValidDocument(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['title', 'docType', 'fileUri', 'mimeType', 'extractedSummary', 'extractedAmountPaise', 'extractedDateMillis', 'extractedDueDateMillis', 'extractedRateBps', 'extractedEmiPaise', 'extractedCounterparty', 'extractedCategory', 'reviewStatus', 'linkedEntityType', 'linkedEntityId', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(documentId);
+      }
+
+      // ---- Capital Allocations & Fund Lineage ----
+      match /capitalAllocations/{allocationId} {
+        allow get: if isOwner(userId) && isValidId(allocationId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(allocationId) &&
+          isValidCapitalAllocation(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'sourceType', 'sourceId', 'sourceName', 'rootSourceType', 'rootSourceId', 'rootSourceName', 'destinationType', 'destinationName', 'amountPaise', 'returnedPrincipalPaise', 'currentValuationPaise', 'realizedReturnPaise', 'returnMethod', 'expectedReturnRateBps', 'fixedExpectedReturnPaise', 'allocationDateMillis', 'status', 'purpose', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'sourceType', 'sourceId', 'sourceName', 'rootSourceType', 'rootSourceId', 'rootSourceName', 'parentAllocationId', 'destinationType', 'destinationEntityId', 'destinationName', 'amountPaise', 'returnedPrincipalPaise', 'currentValuationPaise', 'realizedReturnPaise', 'returnMethod', 'expectedReturnRateBps', 'fixedExpectedReturnPaise', 'allocationDateMillis', 'status', 'purpose', 'relatedLedgerTxId', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(allocationId) &&
+          isValidCapitalAllocation(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['destinationName', 'destinationEntityId', 'amountPaise', 'returnedPrincipalPaise', 'currentValuationPaise', 'realizedReturnPaise', 'returnMethod', 'expectedReturnRateBps', 'fixedExpectedReturnPaise', 'status', 'purpose', 'notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(allocationId);
+      }
+
+      // ---- Capital Return, Liquidation & Recycling Events ----
+      match /capitalReturns/{returnId} {
+        allow get: if isOwner(userId) && isValidId(returnId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(returnId) &&
+          isValidCapitalReturn(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'allocationId', 'eventType', 'amountPaise', 'principalPortionPaise', 'returnPortionPaise', 'eventDateMillis', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'allocationId', 'eventType', 'amountPaise', 'principalPortionPaise', 'returnPortionPaise', 'eventDateMillis', 'targetAccountId', 'targetLoanId', 'notes', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(returnId) &&
+          isValidCapitalReturn(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().allocationId == existing().allocationId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['notes', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(returnId);
+      }
+
+      // ---- Custom & Managed Categories ----
+      match /categories/{categoryId} {
+        allow get: if isOwner(userId) && isValidId(categoryId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(categoryId) &&
+          isValidCategory(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'name', 'groupType', 'iconKey', 'colorHex', 'subcategories', 'isDefault', 'archived', 'sortOrder', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'name', 'groupType', 'iconKey', 'colorHex', 'subcategories', 'isDefault', 'archived', 'sortOrder', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(categoryId) &&
+          isValidCategory(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['name', 'groupType', 'iconKey', 'colorHex', 'subcategories', 'isDefault', 'archived', 'sortOrder', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(categoryId);
+      }
+
+      // ---- SMS Detected Transaction Candidates ----
+      match /smsCandidates/{candidateId} {
+        allow get: if isOwner(userId) && isValidId(candidateId);
+        allow list: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidId(candidateId) &&
+          isValidSmsCandidate(incoming(), userId) &&
+          incoming().keys().hasAll(['userId', 'messageFingerprint', 'senderAddress', 'detectedKind', 'lifecycleStatus', 'amountPaise', 'merchantName', 'paymentMethod', 'transactionDateMillis', 'suggestedCategory', 'categoryReason', 'description', 'confidenceScore', 'aiEnhanced', 'reviewStatus', 'userCorrectedCategory', 'createdAt', 'updatedAt']) &&
+          incoming().keys().hasOnly(['userId', 'messageFingerprint', 'senderAddress', 'bankName', 'maskedAccountDigits', 'matchedAccountId', 'matchedAccountName', 'detectedKind', 'lifecycleStatus', 'amountPaise', 'availableBalancePaise', 'merchantName', 'counterpartyName', 'paymentMethod', 'referenceId', 'transactionDateMillis', 'suggestedCategory', 'suggestedSubcategory', 'categoryReason', 'description', 'confidenceScore', 'aiEnhanced', 'reviewStatus', 'duplicateOfId', 'duplicateReason', 'linkedLedgerTxId', 'redactedEvidence', 'userCorrectedCategory', 'createdAt', 'updatedAt']);
+        allow update: if isOwner(userId) && isValidId(candidateId) &&
+          isValidSmsCandidate(incoming(), userId) &&
+          incoming().userId == existing().userId &&
+          incoming().messageFingerprint == existing().messageFingerprint &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['matchedAccountId', 'matchedAccountName', 'detectedKind', 'lifecycleStatus', 'amountPaise', 'merchantName', 'counterpartyName', 'paymentMethod', 'referenceId', 'transactionDateMillis', 'suggestedCategory', 'suggestedSubcategory', 'categoryReason', 'description', 'confidenceScore', 'aiEnhanced', 'reviewStatus', 'duplicateOfId', 'duplicateReason', 'linkedLedgerTxId', 'userCorrectedCategory', 'updatedAt']);
+        allow delete: if isOwner(userId) && isValidId(candidateId);
+      }
+    }
+  }
+}

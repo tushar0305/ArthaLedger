@@ -1,0 +1,6 @@
+{
+  "name": "Artha Ledger",
+  "description": "Personal finance command center for Indian Rupee money lending, interest tracking, loan EMIs, accounts, cash flow forecasting, and net worth.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
