@@ -80,7 +80,7 @@ fun LoansScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Monthly EMI Burden",
+                                text = "Monthly EMIs",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -108,13 +108,13 @@ fun LoansScreen(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        KeyValueRow("Annual EMI Obligation", IndianCurrencyFormatter.formatPaise(m.totalMonthlyEmiPaise * 12L))
-                        KeyValueRow("Principal Remaining", IndianCurrencyFormatter.formatPaise(m.totalOutstandingLoansPaise), boldValue = true)
-                        KeyValueRow("Interest Paid", IndianCurrencyFormatter.formatPaise(m.totalInterestPaidPaise))
-                        KeyValueRow("Est. Remaining Interest", IndianCurrencyFormatter.formatPaise(m.totalRemainingLoanInterestPaise), valueColor = financeColors.warning)
+                        KeyValueRow("Yearly EMIs", IndianCurrencyFormatter.formatPaise(m.totalMonthlyEmiPaise * 12L))
+                        KeyValueRow("Remaining Loan Amount", IndianCurrencyFormatter.formatPaise(m.totalOutstandingLoansPaise), boldValue = true)
+                        KeyValueRow("Interest Paid So Far", IndianCurrencyFormatter.formatPaise(m.totalInterestPaidPaise))
+                        KeyValueRow("Future Interest Left", IndianCurrencyFormatter.formatPaise(m.totalRemainingLoanInterestPaise), valueColor = financeColors.warning)
                         if (m.debtToIncomePercent > 0f) {
                             KeyValueRow(
-                                label = "Debt-to-Income Ratio",
+                                label = "EMIs % of Income",
                                 value = "${m.debtToIncomePercent.toInt()}%",
                                 valueColor = if (m.debtToIncomePercent > 40f) financeColors.negative else financeColors.positive,
                                 boldValue = true
@@ -141,8 +141,8 @@ fun LoansScreen(
                     if (loans.isEmpty()) {
                         EmptyFinanceState(
                             icon = Icons.Rounded.CreditScore,
-                            title = "No loans tracked",
-                            description = "Add personal, home, auto, or EMI loans to generate amortization schedules and estimate prepayment savings.",
+                            title = "No loans added yet",
+                            description = "Add home, car, personal, or EMI loans to see your monthly payment dates and how extra payments save interest.",
                             actionLabel = "Add First Loan",
                             onAction = onAddLoan
                         )
@@ -234,7 +234,7 @@ private fun LoanOverviewRow(
 
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Column {
-                Text("Outstanding", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Left to Pay", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text(IndianCurrencyFormatter.formatPaise(lv.principalOutstandingPaise), style = MoneyBodyMedium.copy(fontWeight = FontWeight.SemiBold))
             }
             Column(horizontalAlignment = Alignment.CenterHorizontally) {

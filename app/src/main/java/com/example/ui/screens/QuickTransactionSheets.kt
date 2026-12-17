@@ -1,17 +1,25 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Calculate
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
@@ -24,13 +32,16 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import com.example.data.model.AccountType
 import com.example.data.model.BorrowerProfile
+import com.example.data.model.CategoryGroupType
 import com.example.data.model.CompoundingFrequency
 import com.example.data.model.FinanceCategories
+import com.example.data.model.FinanceCategory
 import com.example.data.model.FinancialAccount
 import com.example.data.model.InterestType
 import com.example.data.model.LendingPaymentMethod
@@ -38,6 +49,7 @@ import com.example.data.model.LendingValuation
 import com.example.data.model.LoanCalcMethod
 import com.example.data.model.LoanCategory
 import com.example.data.model.LoanRateType
+import com.example.data.model.LoanUtilizationAnalysis
 import com.example.data.model.PaymentMethod
 import com.example.data.model.RatePeriod
 import com.example.data.model.RepaymentAllocationType
@@ -63,6 +75,7 @@ import com.example.ui.theme.MoneyBodyMedium
 fun AddLendingSheet(
     borrowers: List<BorrowerProfile>,
     accounts: List<FinancialAccount>,
+    loanAnalyses: List<LoanUtilizationAnalysis> = emptyList(),
     preselectedBorrower: BorrowerProfile? = null,
     onDismiss: () -> Unit,
     onSubmit: (
@@ -73,6 +86,8 @@ fun AddLendingSheet(
         lendingDateMillis: Long,
         paymentMethod: String,
         sourceAccountId: String?,
+        fundedFromLoanId: String?,
+        fundedFromLoanName: String?,
         interestApplicable: Boolean,
         rateBps: Long,
         ratePeriod: String,
@@ -93,6 +108,8 @@ fun AddLendingSheet(
     var lendingDate by remember { mutableStateOf(System.currentTimeMillis()) }
     var expectedDate by remember { mutableStateOf(FinanceDateUtils.addMonths(System.currentTimeMillis(), 3)) }
     var method by remember { mutableStateOf(LendingPaymentMethod.UPI) }
+    var fundFromLoan by remember { mutableStateOf(false) }
+    var selectedLoanAnalysis by remember { mutableStateOf(loanAnalyses.firstOrNull()) }
     var selectedAccount by remember { mutableStateOf<FinancialAccount?>(accounts.firstOrNull { !it.manualAsset && !it.archived }) }
     var interestApplicable by remember { mutableStateOf(true) }
     var interestType by remember { mutableStateOf(InterestType.SIMPLE) }
@@ -104,15 +121,16 @@ fun AddLendingSheet(
     var repFreq by remember { mutableStateOf(RepaymentFrequency.MONTHLY) }
     var notes by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = "Add Money Lent",
-        subtitle = "Record principal, interest terms, and expected repayment date",
+        title = "Record Money Lent",
+        subtitle = "Save who you gave money to and when you expect it back",
         onDismiss = onDismiss
     ) {
         if (borrowers.isNotEmpty()) {
-            Text("Borrower Profile", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Select Person", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalChipPicker(
                 items = listOf<BorrowerProfile?>(null) + borrowers,
                 selected = selectedBorrower,
@@ -141,15 +159,6 @@ fun AddLendingSheet(
                 .testTag("lending_person_name")
         )
         OutlinedTextField(
-            value = phone,
-            onValueChange = { phone = it },
-            label = { Text("Mobile Number (Optional)") },
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
-            singleLine = true,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
-        OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it },
             label = { Text("Amount Lent (₹) *") },
@@ -161,22 +170,34 @@ fun AddLendingSheet(
                 .testTag("lending_amount_input")
         )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DatePickerField("Date of Lending", lendingDate, { lendingDate = it }, Modifier.weight(1f))
-            DatePickerField("Expected Return", expectedDate, { expectedDate = it }, Modifier.weight(1f))
-        }
-
-        Text("Payment Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalChipPicker(
-            items = LendingPaymentMethod.entries,
-            selected = method,
-            labelOf = { it.label },
-            onSelect = { method = it }
-        )
+        DatePickerField("Expected Return Date", expectedDate, { expectedDate = it })
 
         val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
+        if (loanAnalyses.isNotEmpty()) {
+            Text("Where did this money come from?", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            ArthaSegmentedControl(
+                items = listOf("Bank / Cash", "From a Loan"),
+                selectedIndex = if (fundFromLoan) 1 else 0,
+                onSelect = { idx -> fundFromLoan = idx == 1 },
+                testTagPrefix = "lending_source_mode"
+            )
+            if (fundFromLoan) {
+                HorizontalChipPicker(
+                    items = loanAnalyses,
+                    selected = selectedLoanAnalysis ?: loanAnalyses.first(),
+                    labelOf = { la ->
+                        "${la.loanValuation.loan.loanName} (${IndianCurrencyFormatter.formatCompactPaise(la.unallocatedPaise)} free)"
+                    },
+                    onSelect = { selectedLoanAnalysis = it }
+                )
+            }
+        }
         if (liquidAccounts.isNotEmpty()) {
-            Text("Debit From Account (Optional)", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(
+                text = if (fundFromLoan) "Disbursed via Bank Account (Optional)" else "Paid From Account",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
             HorizontalChipPicker(
                 items = listOf<FinancialAccount?>(null) + liquidAccounts,
                 selected = selectedAccount,
@@ -185,17 +206,15 @@ fun AddLendingSheet(
             )
         }
 
-        ArthaHairlineDivider(insetStart = 0.dp)
-
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text("Interest Applicable", style = MaterialTheme.typography.titleSmall)
+                Text("Charge Interest", style = MaterialTheme.typography.titleSmall)
                 Text(
-                    "Accrue simple, compound, or fixed interest automatically",
+                    "Track interest automatically until repaid",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -209,84 +228,107 @@ fun AddLendingSheet(
             )
         }
 
-        if (interestApplicable) {
-            HorizontalChipPicker(
-                items = InterestType.entries.filter { it != InterestType.NONE },
-                selected = if (interestType == InterestType.NONE) InterestType.SIMPLE else interestType,
-                labelOf = { it.label },
-                onSelect = { interestType = it }
-            )
-
-            if (interestType == InterestType.FIXED_TOTAL || interestType == InterestType.FIXED_MONTHLY) {
+        if (interestApplicable && interestType != InterestType.FIXED_TOTAL) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 OutlinedTextField(
-                    value = fixedInterestText,
-                    onValueChange = { fixedInterestText = it },
-                    label = {
-                        Text(if (interestType == InterestType.FIXED_TOTAL) "Fixed Total Interest (₹)" else "Fixed Monthly Interest ₹ (or leave blank for %)")
-                    },
+                    value = rateText,
+                    onValueChange = { rateText = it },
+                    label = { Text("Rate (%)") },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     singleLine = true,
                     shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier.weight(1f)
                 )
-            }
-
-            if (interestType != InterestType.FIXED_TOTAL) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    OutlinedTextField(
-                        value = rateText,
-                        onValueChange = { rateText = it },
-                        label = { Text("Rate (%)") },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                        singleLine = true,
-                        shape = MaterialTheme.shapes.small,
-                        modifier = Modifier.weight(1f)
-                    )
-                    HorizontalChipPicker(
-                        items = RatePeriod.entries,
-                        selected = ratePeriod,
-                        labelOf = { it.label },
-                        onSelect = { ratePeriod = it },
-                        modifier = Modifier.weight(1.4f)
-                    )
-                }
-            }
-
-            if (interestType == InterestType.COMPOUND) {
-                Text("Compounding Frequency", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HorizontalChipPicker(
-                    items = CompoundingFrequency.entries,
-                    selected = compFreq,
+                    items = RatePeriod.entries,
+                    selected = ratePeriod,
                     labelOf = { it.label },
-                    onSelect = { compFreq = it }
+                    onSelect = { ratePeriod = it },
+                    modifier = Modifier.weight(1.4f)
                 )
             }
         }
 
-        Text("Repayment Structure", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalChipPicker(
-            items = RepaymentType.entries,
-            selected = repType,
-            labelOf = { it.label },
-            onSelect = { repType = it }
-        )
-        HorizontalChipPicker(
-            items = RepaymentFrequency.entries,
-            selected = repFreq,
-            labelOf = { it.label },
-            onSelect = { repFreq = it }
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (phone, interest type, schedule & notes)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
 
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Additional Notes") },
-            maxLines = 3,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = phone,
+                    onValueChange = { phone = it },
+                    label = { Text("Mobile Number (Optional)") },
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone),
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                DatePickerField("Date Given", lendingDate, { lendingDate = it })
+                Text("Payment Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalChipPicker(
+                    items = LendingPaymentMethod.entries,
+                    selected = method,
+                    labelOf = { it.label },
+                    onSelect = { method = it }
+                )
+                if (interestApplicable) {
+                    Text("Interest Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalChipPicker(
+                        items = InterestType.entries.filter { it != InterestType.NONE },
+                        selected = if (interestType == InterestType.NONE) InterestType.SIMPLE else interestType,
+                        labelOf = { it.label },
+                        onSelect = { interestType = it }
+                    )
+                    if (interestType == InterestType.FIXED_TOTAL || interestType == InterestType.FIXED_MONTHLY) {
+                        OutlinedTextField(
+                            value = fixedInterestText,
+                            onValueChange = { fixedInterestText = it },
+                            label = {
+                                Text(if (interestType == InterestType.FIXED_TOTAL) "Fixed Total Interest (₹)" else "Fixed Monthly Interest ₹")
+                            },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (interestType == InterestType.COMPOUND) {
+                        Text("Compounding Frequency", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalChipPicker(
+                            items = CompoundingFrequency.entries,
+                            selected = compFreq,
+                            labelOf = { it.label },
+                            onSelect = { compFreq = it }
+                        )
+                    }
+                }
+                Text("How They Will Repay", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalChipPicker(
+                    items = RepaymentType.entries,
+                    selected = repType,
+                    labelOf = { it.label },
+                    onSelect = { repType = it }
+                )
+                HorizontalChipPicker(
+                    items = RepaymentFrequency.entries,
+                    selected = repFreq,
+                    labelOf = { it.label },
+                    onSelect = { repFreq = it }
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    maxLines = 3,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -313,6 +355,8 @@ fun AddLendingSheet(
                     lendingDate,
                     method.name,
                     selectedAccount?.id,
+                    if (fundFromLoan) selectedLoanAnalysis?.loanValuation?.loan?.id else null,
+                    if (fundFromLoan) selectedLoanAnalysis?.loanValuation?.loan?.loanName else null,
                     interestApplicable,
                     rateBps,
                     ratePeriod.name,
@@ -333,7 +377,7 @@ fun AddLendingSheet(
                 .height(50.dp)
                 .testTag("submit_lending_button")
         ) {
-            Text("Save Lending Record")
+            Text("Save Money Lent")
         }
     }
 }
@@ -370,6 +414,7 @@ fun RecordRepaymentSheet(
     var referenceId by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val parsedAmount = IndianCurrencyFormatter.parseRupeesToPaise(amountText) ?: 0L
@@ -385,20 +430,20 @@ fun RecordRepaymentSheet(
     } ?: (0L to 0L)
 
     ArthaBottomSheet(
-        title = "Record Repayment",
-        subtitle = "Allocate incoming payment across principal and interest",
+        title = "Record Money Returned",
+        subtitle = "Log a payment from someone you lent money to",
         onDismiss = onDismiss
     ) {
         if (activeLendings.isEmpty()) {
             Text(
-                "No active lending records found. Add a lending record first.",
+                "No active lent money found. Record a lending entry first.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             return@ArthaBottomSheet
         }
 
-        Text("Lending Record", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Who Paid You Back?", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalChipPicker(
             items = activeLendings,
             selected = selectedLending ?: activeLendings.first(),
@@ -412,8 +457,8 @@ fun RecordRepaymentSheet(
                     modifier = Modifier.padding(14.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    KeyValueRow("Remaining Principal", IndianCurrencyFormatter.formatPaise(lv.remainingPrincipalPaise))
-                    KeyValueRow("Outstanding Interest", IndianCurrencyFormatter.formatPaise(lv.outstandingInterestPaise), valueColor = financeColors.goldAccent)
+                    KeyValueRow("Amount Lent Left", IndianCurrencyFormatter.formatPaise(lv.remainingPrincipalPaise))
+                    KeyValueRow("Interest Owed", IndianCurrencyFormatter.formatPaise(lv.outstandingInterestPaise), valueColor = financeColors.goldAccent)
                 }
             }
         }
@@ -421,7 +466,7 @@ fun RecordRepaymentSheet(
         OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it },
-            label = { Text("Repayment Amount (₹) *") },
+            label = { Text("Amount Received (₹) *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = MaterialTheme.shapes.small,
@@ -430,57 +475,17 @@ fun RecordRepaymentSheet(
                 .testTag("repayment_amount_input")
         )
 
-        Text("Allocation Rule", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        HorizontalChipPicker(
-            items = RepaymentAllocationType.entries,
-            selected = allocationType,
-            labelOf = { it.label },
-            onSelect = { allocationType = it }
-        )
-
-        if (allocationType == RepaymentAllocationType.CUSTOM) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(
-                    value = customPrincipalText,
-                    onValueChange = { customPrincipalText = it },
-                    label = { Text("Principal (₹)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.weight(1f)
-                )
-                OutlinedTextField(
-                    value = customInterestText,
-                    onValueChange = { customInterestText = it },
-                    label = { Text("Interest (₹)") },
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                    singleLine = true,
-                    shape = MaterialTheme.shapes.small,
-                    modifier = Modifier.weight(1f)
-                )
-            }
-        }
-
         if (parsedAmount > 0L) {
             ArthaBanner(
                 icon = Icons.Rounded.CheckCircle,
-                text = "Allocation — Principal: ${IndianCurrencyFormatter.formatPaise(computedSplit.first)} · Interest: ${IndianCurrencyFormatter.formatPaise(computedSplit.second)}",
+                text = "Goes toward: Principal ${IndianCurrencyFormatter.formatPaise(computedSplit.first)} · Interest ${IndianCurrencyFormatter.formatPaise(computedSplit.second)}",
                 tint = financeColors.positive
             )
         }
 
-        DatePickerField("Repayment Date", dateMillis, { dateMillis = it })
-
-        HorizontalChipPicker(
-            items = LendingPaymentMethod.entries,
-            selected = method,
-            labelOf = { it.label },
-            onSelect = { method = it }
-        )
-
         val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
         if (liquidAccounts.isNotEmpty()) {
-            Text("Credit To Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("Put Money Into Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             HorizontalChipPicker(
                 items = listOf<FinancialAccount?>(null) + liquidAccounts,
                 selected = targetAccount,
@@ -489,22 +494,72 @@ fun RecordRepaymentSheet(
             )
         }
 
-        OutlinedTextField(
-            value = referenceId,
-            onValueChange = { referenceId = it },
-            label = { Text("Transaction Reference / UTR (Optional)") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (split rule, date, UTR & receipt)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Notes") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
-        ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("How to Split Payment", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalChipPicker(
+                    items = RepaymentAllocationType.entries,
+                    selected = allocationType,
+                    labelOf = { it.label },
+                    onSelect = { allocationType = it }
+                )
+
+                if (allocationType == RepaymentAllocationType.CUSTOM) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        OutlinedTextField(
+                            value = customPrincipalText,
+                            onValueChange = { customPrincipalText = it },
+                            label = { Text("Principal (₹)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.weight(1f)
+                        )
+                        OutlinedTextField(
+                            value = customInterestText,
+                            onValueChange = { customInterestText = it },
+                            label = { Text("Interest (₹)") },
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                            singleLine = true,
+                            shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                DatePickerField("Payment Date", dateMillis, { dateMillis = it })
+
+                HorizontalChipPicker(
+                    items = LendingPaymentMethod.entries,
+                    selected = method,
+                    labelOf = { it.label },
+                    onSelect = { method = it }
+                )
+
+                OutlinedTextField(
+                    value = referenceId,
+                    onValueChange = { referenceId = it },
+                    label = { Text("Reference / UTR (Optional)") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -514,7 +569,7 @@ fun RecordRepaymentSheet(
             onClick = {
                 val lv = selectedLending
                 if (lv == null || parsedAmount <= 0L) {
-                    errorMsg = "Please select a lending record and enter a valid positive amount."
+                    errorMsg = "Please select a person and enter a valid positive amount."
                     return@Button
                 }
                 onSubmit(
@@ -538,7 +593,7 @@ fun RecordRepaymentSheet(
                 .height(50.dp)
                 .testTag("submit_repayment_button")
         ) {
-            Text("Record Repayment")
+            Text("Save Payment")
         }
     }
 }
@@ -588,6 +643,7 @@ fun AddLoanSheet(
     var creditDisbursement by remember { mutableStateOf(false) }
     var notes by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val parsedPrincipal = IndianCurrencyFormatter.parseRupeesToPaise(principalText) ?: 0L
@@ -599,8 +655,8 @@ fun AddLoanSheet(
     val effectiveEmi = IndianCurrencyFormatter.parseRupeesToPaise(emiOverrideText)?.takeIf { it > 0L } ?: autoEmi
 
     ArthaBottomSheet(
-        title = "Add Personal Loan / EMI",
-        subtitle = "Automatically builds your complete monthly amortization schedule",
+        title = "Add Loan",
+        subtitle = "We calculate your monthly EMI schedule automatically",
         onDismiss = onDismiss
     ) {
         OutlinedTextField(
@@ -616,7 +672,7 @@ fun AddLoanSheet(
         OutlinedTextField(
             value = lenderName,
             onValueChange = { lenderName = it },
-            label = { Text("Bank / NBFC / Lender Name *") },
+            label = { Text("Bank / Lender Name *") },
             singleLine = true,
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
@@ -624,7 +680,7 @@ fun AddLoanSheet(
                 .testTag("loan_lender_input")
         )
 
-        Text("Loan Category", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text("Loan Type", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         HorizontalChipPicker(
             items = LoanCategory.entries,
             selected = category,
@@ -635,7 +691,7 @@ fun AddLoanSheet(
         OutlinedTextField(
             value = principalText,
             onValueChange = { principalText = it },
-            label = { Text("Original Loan Amount (₹) *") },
+            label = { Text("Loan Amount (₹) *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = MaterialTheme.shapes.small,
@@ -648,7 +704,7 @@ fun AddLoanSheet(
             OutlinedTextField(
                 value = rateText,
                 onValueChange = { rateText = it },
-                label = { Text("Rate % p.a.") },
+                label = { Text("Rate % / year") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
@@ -657,116 +713,123 @@ fun AddLoanSheet(
             OutlinedTextField(
                 value = tenureText,
                 onValueChange = { tenureText = it },
-                label = { Text("Tenure (Months)") },
+                label = { Text("Months") },
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                 singleLine = true,
                 shape = MaterialTheme.shapes.small,
                 modifier = Modifier.weight(1f)
             )
         }
-
-        HorizontalChipPicker(
-            items = LoanRateType.entries,
-            selected = rateType,
-            labelOf = { it.label },
-            onSelect = { rateType = it }
-        )
-        HorizontalChipPicker(
-            items = LoanCalcMethod.entries,
-            selected = calcMethod,
-            labelOf = { it.label },
-            onSelect = { calcMethod = it }
-        )
 
         if (autoEmi > 0L) {
             ArthaBanner(
                 icon = Icons.Rounded.Calculate,
-                text = "Auto-Calculated Monthly EMI: ${IndianCurrencyFormatter.formatPaise(autoEmi, showDecimals = true)}",
+                text = "Estimated Monthly EMI: ${IndianCurrencyFormatter.formatPaise(autoEmi, showDecimals = true)}",
                 tint = financeColors.positive
             )
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = emiOverrideText,
-                onValueChange = { emiOverrideText = it },
-                label = { Text("Custom EMI ₹ (Optional)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.weight(1.3f)
-            )
-            OutlinedTextField(
-                value = emiDueDayText,
-                onValueChange = { emiDueDayText = it },
-                label = { Text("Due Day (1–31)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.weight(1f)
-            )
-        }
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (dates, fees, custom EMI & bank link)",
+            onToggle = { showMoreOptions = !showMoreOptions }
+        )
 
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            DatePickerField("Disbursement Date", disbursementDate, { disbursementDate = it }, Modifier.weight(1f))
-            DatePickerField("First EMI Date", emiStartDate, { emiStartDate = it }, Modifier.weight(1f))
-        }
-
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            OutlinedTextField(
-                value = processingFeeText,
-                onValueChange = { processingFeeText = it },
-                label = { Text("Processing Fee (₹)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.weight(1f)
-            )
-            OutlinedTextField(
-                value = otherChargesText,
-                onValueChange = { otherChargesText = it },
-                label = { Text("Other Charges (₹)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
-        if (liquidAccounts.isNotEmpty()) {
-            Text("Payment Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalChipPicker(
-                items = listOf<FinancialAccount?>(null) + liquidAccounts,
-                selected = paymentAccount,
-                labelOf = { it?.name ?: "None" },
-                onSelect = { paymentAccount = it }
-            )
-            if (paymentAccount != null) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        "Credit net disbursement to account balance",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                HorizontalChipPicker(
+                    items = LoanRateType.entries,
+                    selected = rateType,
+                    labelOf = { it.label },
+                    onSelect = { rateType = it }
+                )
+                HorizontalChipPicker(
+                    items = LoanCalcMethod.entries,
+                    selected = calcMethod,
+                    labelOf = { it.label },
+                    onSelect = { calcMethod = it }
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = emiOverrideText,
+                        onValueChange = { emiOverrideText = it },
+                        label = { Text("Custom EMI ₹ (Optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1.3f)
+                    )
+                    OutlinedTextField(
+                        value = emiDueDayText,
+                        onValueChange = { emiDueDayText = it },
+                        label = { Text("Due Day (1–31)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
                         modifier = Modifier.weight(1f)
                     )
-                    Switch(checked = creditDisbursement, onCheckedChange = { creditDisbursement = it })
                 }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    DatePickerField("Loan Start Date", disbursementDate, { disbursementDate = it }, Modifier.weight(1f))
+                    DatePickerField("First EMI Date", emiStartDate, { emiStartDate = it }, Modifier.weight(1f))
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = processingFeeText,
+                        onValueChange = { processingFeeText = it },
+                        label = { Text("Processing Fee (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = otherChargesText,
+                        onValueChange = { otherChargesText = it },
+                        label = { Text("Other Charges (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+
+                val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
+                if (liquidAccounts.isNotEmpty()) {
+                    Text("Bank Account for EMIs", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    HorizontalChipPicker(
+                        items = listOf<FinancialAccount?>(null) + liquidAccounts,
+                        selected = paymentAccount,
+                        labelOf = { it?.name ?: "None" },
+                        onSelect = { paymentAccount = it }
+                    )
+                    if (paymentAccount != null) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                "Add loan money received into this account balance",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.weight(1f)
+                            )
+                            Switch(checked = creditDisbursement, onCheckedChange = { creditDisbursement = it })
+                        }
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
             }
         }
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Additional Notes") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
-        ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -775,11 +838,11 @@ fun AddLoanSheet(
         Button(
             onClick = {
                 if (loanName.isBlank() || lenderName.isBlank()) {
-                    errorMsg = "Please enter both loan name and lender."
+                    errorMsg = "Please enter both loan name and bank/lender."
                     return@Button
                 }
                 if (parsedPrincipal <= 0L || parsedTenure <= 0 || effectiveEmi <= 0L) {
-                    errorMsg = "Enter a valid principal, tenure, and EMI."
+                    errorMsg = "Enter a valid loan amount, months, and EMI."
                     return@Button
                 }
                 onSubmit(
@@ -810,7 +873,7 @@ fun AddLoanSheet(
                 .height(50.dp)
                 .testTag("submit_loan_button")
         ) {
-            Text("Create Loan & Schedule")
+            Text("Save Loan & EMI Plan")
         }
     }
 }
@@ -833,11 +896,20 @@ fun AddIncomeExpenseSheet(
         attachmentUri: String?
     ) -> Unit,
     onSuggestCategory: (String, Boolean) -> String? = { _, _ -> null },
-    onSaveCategoryRule: (keyword: String, category: String, isIncome: Boolean) -> Unit = { _, _, _ -> }
+    onSaveCategoryRule: (keyword: String, category: String, isIncome: Boolean) -> Unit = { _, _, _ -> },
+    effectiveCategories: List<FinanceCategory> = emptyList()
 ) {
     var isIncome by remember { mutableStateOf(initialIsIncome) }
-    val categories = if (isIncome) FinanceCategories.incomeCategories else FinanceCategories.expenseCategories
-    var selectedCategory by remember(isIncome) { mutableStateOf(categories.first()) }
+    val categories = remember(isIncome, effectiveCategories) {
+        val targetGroup = if (isIncome) CategoryGroupType.INCOME.name else CategoryGroupType.EXPENSE.name
+        val dynamic = effectiveCategories
+            .filter { !it.archived && it.groupType == targetGroup }
+            .map { it.name }
+        dynamic.ifEmpty {
+            if (isIncome) FinanceCategories.incomeCategories else FinanceCategories.expenseCategories
+        }
+    }
+    var selectedCategory by remember(isIncome, categories) { mutableStateOf(categories.first()) }
     var amountText by remember { mutableStateOf("") }
     var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var method by remember { mutableStateOf(PaymentMethod.UPI) }
@@ -846,18 +918,19 @@ fun AddIncomeExpenseSheet(
     var recurringDayText by remember { mutableStateOf("1") }
     var notes by remember { mutableStateOf("") }
     var attachmentUri by remember { mutableStateOf<String?>(null) }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
     val suggestedCategory = remember(notes, isIncome) {
         if (notes.trim().length >= 3) onSuggestCategory(notes, isIncome) else null
     }
 
     ArthaBottomSheet(
-        title = if (isIncome) "Add Income" else "Add Expense",
-        subtitle = "Updates your account balance and monthly cash flow",
+        title = if (isIncome) "Add Money Received" else "Add Spending",
+        subtitle = "Updates your balance and monthly tracking",
         onDismiss = onDismiss
     ) {
         ArthaSegmentedControl(
-            items = listOf("Income (+)", "Expense (-)"),
+            items = listOf("Money In (+)", "Spending (-)"),
             selectedIndex = if (isIncome) 0 else 1,
             onSelect = { isIncome = it == 0 }
         )
@@ -882,65 +955,17 @@ fun AddIncomeExpenseSheet(
             onSelect = { selectedCategory = it }
         )
 
-        DatePickerField("Date", dateMillis, { dateMillis = it })
-
-        HorizontalChipPicker(
-            items = PaymentMethod.entries,
-            selected = method,
-            labelOf = { it.label },
-            onSelect = { method = it }
-        )
-
-        val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
-        if (liquidAccounts.isNotEmpty()) {
-            Text("Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            HorizontalChipPicker(
-                items = listOf<FinancialAccount?>(null) + liquidAccounts,
-                selected = account,
-                labelOf = { it?.name ?: "Unlinked" },
-                onSelect = { account = it }
-            )
-        }
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text("Recurring Monthly", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "Included automatically in your cash flow forecast",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Switch(checked = recurring, onCheckedChange = { recurring = it })
-        }
-
-        if (recurring) {
-            OutlinedTextField(
-                value = recurringDayText,
-                onValueChange = { recurringDayText = it },
-                label = { Text("Recurring Day of Month (1–31)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
         OutlinedTextField(
             value = notes,
             onValueChange = { notes = it },
-            label = { Text("Description / Merchant / Notes") },
+            label = { Text("Shop / Person / Note (Optional)") },
             shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth()
         )
         if (suggestedCategory != null && suggestedCategory != selectedCategory && suggestedCategory in categories) {
             AssistChip(
                 onClick = { selectedCategory = suggestedCategory },
-                label = { Text("Suggested: $suggestedCategory (Tap to apply)") }
+                label = { Text("Suggested: $suggestedCategory (Tap to use)") }
             )
         }
         if (notes.trim().length >= 3) {
@@ -949,10 +974,66 @@ fun AddIncomeExpenseSheet(
                     val kw = notes.trim().split(Regex("\\s+")).firstOrNull { it.length >= 3 } ?: notes.trim()
                     onSaveCategoryRule(kw, selectedCategory, isIncome)
                 },
-                label = { Text("Remember \"${notes.trim().split(Regex("\\s+")).firstOrNull()?.take(18) ?: ""}\" → $selectedCategory") }
+                label = { Text("Always set \"${notes.trim().split(Regex("\\s+")).firstOrNull()?.take(18) ?: ""}\" → $selectedCategory") }
             )
         }
-        ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+
+        val liquidAccounts = accounts.filter { !it.manualAsset && !it.archived }
+        if (liquidAccounts.isNotEmpty()) {
+            Text(if (isIncome) "Put Into Account" else "Paid From Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            HorizontalChipPicker(
+                items = listOf<FinancialAccount?>(null) + liquidAccounts,
+                selected = account,
+                labelOf = { it?.name ?: "Don't link account" },
+                onSelect = { account = it }
+            )
+        }
+
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (date, payment method, monthly repeat & receipt)",
+            onToggle = { showMoreOptions = !showMoreOptions }
+        )
+
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DatePickerField("Date", dateMillis, { dateMillis = it })
+                Text("Payment Method", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                HorizontalChipPicker(
+                    items = PaymentMethod.entries,
+                    selected = method,
+                    labelOf = { it.label },
+                    onSelect = { method = it }
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Repeats Every Month", style = MaterialTheme.typography.titleSmall)
+                        Text(
+                            "Included in your future monthly estimate",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Switch(checked = recurring, onCheckedChange = { recurring = it })
+                }
+                if (recurring) {
+                    OutlinedTextField(
+                        value = recurringDayText,
+                        onValueChange = { recurringDayText = it },
+                        label = { Text("Day of Month (1–31)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                ReceiptAttachmentPicker(attachmentUri = attachmentUri, onAttachmentSelected = { attachmentUri = it })
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -985,7 +1066,7 @@ fun AddIncomeExpenseSheet(
                 .height(50.dp)
                 .testTag("submit_ie_button")
         ) {
-            Text(if (isIncome) "Save Income" else "Save Expense")
+            Text(if (isIncome) "Save Income" else "Save Spending")
         }
     }
 }
@@ -1010,17 +1091,18 @@ fun AddAccountSheet(
     var fundingSource by remember { mutableStateOf("") }
     var accountNumber by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = "Add Bank Account / Asset",
-        subtitle = "Track liquid balances, gold, mutual funds, stocks, or business equity",
+        title = "Add Bank Account or Asset",
+        subtitle = "Keep track of bank balances, cash, gold, FDs, or investments",
         onDismiss = onDismiss
     ) {
         OutlinedTextField(
             value = name,
             onValueChange = { name = it },
-            label = { Text("Account / Asset Name *") },
+            label = { Text("Account / Investment Name *") },
             singleLine = true,
             shape = MaterialTheme.shapes.small,
             modifier = Modifier
@@ -1039,7 +1121,7 @@ fun AddAccountSheet(
         OutlinedTextField(
             value = balanceText,
             onValueChange = { balanceText = it },
-            label = { Text(if (accountType.defaultManualAsset) "Current Valuation (₹) *" else "Current Balance (₹) *") },
+            label = { Text(if (accountType.defaultManualAsset) "Current Value (₹) *" else "Current Balance (₹) *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = MaterialTheme.shapes.small,
@@ -1048,45 +1130,55 @@ fun AddAccountSheet(
                 .testTag("account_balance_input")
         )
 
-        if (accountType.defaultManualAsset) {
-            OutlinedTextField(
-                value = investedCapitalText,
-                onValueChange = { investedCapitalText = it },
-                label = { Text("Original Invested Capital ₹ (Optional — for ROI)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("account_invested_input")
-            )
-            OutlinedTextField(
-                value = fundingSource,
-                onValueChange = { fundingSource = it },
-                label = { Text("Funding Source (e.g., Own Savings, Personal Loan)") },
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else {
-            OutlinedTextField(
-                value = accountNumber,
-                onValueChange = { accountNumber = it },
-                label = { Text("Last 4 Digits (Stored Masked as XXXX-1234)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Notes") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = if (accountType.defaultManualAsset) "More options (amount invested, money source & notes)" else "More options (last 4 digits & notes)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
+
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (accountType.defaultManualAsset) {
+                    OutlinedTextField(
+                        value = investedCapitalText,
+                        onValueChange = { investedCapitalText = it },
+                        label = { Text("Original Amount Invested ₹ (Optional)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("account_invested_input")
+                    )
+                    OutlinedTextField(
+                        value = fundingSource,
+                        onValueChange = { fundingSource = it },
+                        label = { Text("Where Money Came From (e.g., Savings, Loan)") },
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else {
+                    OutlinedTextField(
+                        value = accountNumber,
+                        onValueChange = { accountNumber = it },
+                        label = { Text("Last 4 Digits (Saved Masked as XXXX-1234)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -1136,16 +1228,17 @@ fun AccountTransferSheet(
     var amountText by remember { mutableStateOf("") }
     var dateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
     var notes by remember { mutableStateOf("") }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = "Internal Account Transfer",
-        subtitle = "Adjusts balances without counting as income or expense",
+        title = "Move Money Between Accounts",
+        subtitle = "Moves money between your accounts without counting as spending or income",
         onDismiss = onDismiss
     ) {
         if (liquid.size < 2) {
             Text(
-                "Add at least two accounts to record an internal transfer.",
+                "Add at least two accounts to move money between them.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -1170,20 +1263,29 @@ fun AccountTransferSheet(
         OutlinedTextField(
             value = amountText,
             onValueChange = { amountText = it },
-            label = { Text("Transfer Amount (₹) *") },
+            label = { Text("Amount to Move (₹) *") },
             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
             singleLine = true,
             shape = MaterialTheme.shapes.small,
             modifier = Modifier.fillMaxWidth()
         )
-        DatePickerField("Transfer Date", dateMillis, { dateMillis = it })
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Notes") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (date & notes)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DatePickerField("Transfer Date", dateMillis, { dateMillis = it })
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -1210,7 +1312,37 @@ fun AccountTransferSheet(
                 .fillMaxWidth()
                 .height(50.dp)
         ) {
-            Text("Record Internal Transfer")
+            Text("Save Transfer")
         }
+    }
+}
+
+@Composable
+internal fun SheetMoreOptionsToggle(
+    expanded: Boolean,
+    label: String,
+    onToggle: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(role = Role.Button, onClick = onToggle)
+            .defaultMinSize(minHeight = 48.dp)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            imageVector = if (expanded) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+            contentDescription = if (expanded) "Hide more options" else "Show more options",
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(20.dp)
+        )
     }
 }

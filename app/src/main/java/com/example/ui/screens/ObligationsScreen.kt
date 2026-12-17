@@ -264,8 +264,8 @@ fun ObligationsScreen(
                         EmptyFinanceState(
                             icon = Icons.Rounded.EventNote,
                             title = "No bills in this view",
-                            description = "Track rent, utilities, credit cards, insurance premiums, and subscriptions with due reminders.",
-                            actionLabel = "Add Obligation",
+                            description = "Add rent, utilities, credit cards, insurance premiums, or subscriptions so you never miss a due date.",
+                            actionLabel = "Add Bill",
                             onAction = { showAddSheet = true }
                         )
                     } else {
@@ -525,8 +525,8 @@ private fun AddObligationSheet(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = "Add Bill or Obligation",
-        subtitle = "Track recurring bills, cards, insurance, or subscriptions.",
+        title = "Add Bill or Subscription",
+        subtitle = "Get reminders before rent, cards, insurance, or subscriptions are due.",
         onDismiss = onDismiss
     ) {
         OutlinedTextField(
@@ -622,7 +622,7 @@ private fun AddObligationSheet(
                 .height(50.dp)
                 .testTag("submit_obligation_button")
         ) {
-            Text("Save Obligation")
+            Text("Save Bill")
         }
     }
 }

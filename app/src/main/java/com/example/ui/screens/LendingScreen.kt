@@ -99,7 +99,7 @@ fun LendingScreen(
         Column(modifier = Modifier.fillMaxSize()) {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
                 ArthaSegmentedControl(
-                    items = listOf("Borrowers (${uiState.borrowerSummaries.size})", "Analytics"),
+                    items = listOf("People (${uiState.borrowerSummaries.size})", "Summary"),
                     selectedIndex = selectedTab,
                     onSelect = { selectedTab = it },
                     testTagPrefix = "lending_tab"
@@ -125,7 +125,7 @@ fun LendingScreen(
                             ) {
                                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                     Text(
-                                        text = "Total Receivable",
+                                        text = "Money People Owe You",
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -192,7 +192,7 @@ fun LendingScreen(
                             ArthaSearchBar(
                                 query = search,
                                 onQueryChange = { search = it },
-                                placeholder = "Search borrower or mobile number…"
+                                placeholder = "Search person or phone number…"
                             )
                             HorizontalChipPicker(
                                 items = listOf<LendingStatus?>(null) + LendingStatus.entries,
@@ -228,9 +228,9 @@ fun LendingScreen(
                         item {
                             EmptyFinanceState(
                                 icon = Icons.Rounded.People,
-                                title = "No lending records",
-                                description = "Track money lent with simple, compound, fixed, or zero interest and automatic repayment allocation.",
-                                actionLabel = "Add Lending Record",
+                                title = "No money lent yet",
+                                description = "Keep track of money you lent to friends, family, or business partners, with or without interest.",
+                                actionLabel = "Record Money Lent",
                                 onAction = onAddLending
                             )
                         }
@@ -365,15 +365,15 @@ private fun LendingAnalyticsTab(
     ) {
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ArthaSectionLabel(title = "Portfolio Recovery & Yield")
+                ArthaSectionLabel(title = "Money Returned & Interest Earned")
                 ArthaGroupedSurface {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        KeyValueRow("Lifetime Lent", IndianCurrencyFormatter.formatPaise(totalEverLent), boldValue = true)
-                        KeyValueRow("Total Recovered", IndianCurrencyFormatter.formatPaise(totalRecovered), valueColor = financeColors.positive)
-                        KeyValueRow("Principal Recovery Rate", "${uiState.metrics.lendingRecoveryPercent.toInt()}%", boldValue = true)
+                        KeyValueRow("Total Lent", IndianCurrencyFormatter.formatPaise(totalEverLent), boldValue = true)
+                        KeyValueRow("Total Paid Back", IndianCurrencyFormatter.formatPaise(totalRecovered), valueColor = financeColors.positive)
+                        KeyValueRow("Principal Paid Back", "${uiState.metrics.lendingRecoveryPercent.toInt()}%", boldValue = true)
                         ArthaProgressBar(
                             progress = uiState.metrics.lendingRecoveryPercent / 100f,
                             color = MaterialTheme.colorScheme.primary
@@ -384,10 +384,10 @@ private fun LendingAnalyticsTab(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        KeyValueRow("Interest Accrued", IndianCurrencyFormatter.formatPaise(totalAccrued), valueColor = financeColors.goldAccent)
+                        KeyValueRow("Interest Built Up", IndianCurrencyFormatter.formatPaise(totalAccrued), valueColor = financeColors.goldAccent)
                         KeyValueRow("Interest Received", IndianCurrencyFormatter.formatPaise(totalInterestRec), valueColor = financeColors.positive)
-                        KeyValueRow("Overdue Receivables", IndianCurrencyFormatter.formatPaise(uiState.metrics.overdueReceivablesPaise), valueColor = financeColors.negative)
-                        KeyValueRow("Effective Annualized Yield", "${"%.1f".format(uiState.lendingIntelligence.effectiveAnnualizedYieldPercent)}% p.a.", valueColor = financeColors.positive, boldValue = true)
+                        KeyValueRow("Overdue", IndianCurrencyFormatter.formatPaise(uiState.metrics.overdueReceivablesPaise), valueColor = financeColors.negative)
+                        KeyValueRow("Average Yearly Return", "${"%.1f".format(uiState.lendingIntelligence.effectiveAnnualizedYieldPercent)}% / yr", valueColor = financeColors.positive, boldValue = true)
                         KeyValueRow("Average Duration", "$avgDurationDays days")
                     }
                 }
@@ -398,7 +398,7 @@ private fun LendingAnalyticsTab(
         if (lendingIntel.concentrationNote.isNotBlank() || lendingIntel.borrowerBehaviors.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArthaSectionLabel(title = "Concentration & Timeliness")
+                    ArthaSectionLabel(title = "Repayment Pattern & Concentration")
                     ArthaGroupedSurface {
                         Column(
                             modifier = Modifier.padding(16.dp),
@@ -412,7 +412,7 @@ private fun LendingAnalyticsTab(
                                 )
                             }
                             KeyValueRow(
-                                label = "Expected Receipts (30d)",
+                                label = "Expected Back (30d)",
                                 value = IndianCurrencyFormatter.formatPaise(lendingIntel.expectedNext30DaysPaise),
                                 valueColor = financeColors.positive,
                                 boldValue = true

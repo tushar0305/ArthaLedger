@@ -26,8 +26,11 @@ import androidx.compose.material.icons.rounded.CloudDownload
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
+import androidx.compose.material.icons.rounded.Category
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,10 +57,13 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.export.ReportExportManager
+import com.example.data.model.SmsRecordingMode
+import com.example.data.sms.SmsInboxReader
 import com.example.domain.engine.FinanceDateUtils
 import com.example.ui.components.ArthaBanner
 import com.example.ui.components.ArthaGroupedSurface
 import com.example.ui.components.ArthaHairlineDivider
+import com.example.ui.components.ArthaListRow
 import com.example.ui.components.ArthaPageContainer
 import com.example.ui.components.ArthaSectionLabel
 import com.example.ui.components.ArthaSegmentedControl
@@ -83,7 +89,14 @@ fun SettingsScreen(
         disclosureAccepted: Boolean?,
         lowBalanceAlertPaise: Long?,
         notificationsEnabled: Boolean?
-    ) -> Unit = { _, _, _, _ -> }
+    ) -> Unit = { _, _, _, _ -> },
+    onUpdateSmsPreferences: (
+        monitoringEnabled: Boolean?,
+        recordingMode: SmsRecordingMode?,
+        preserveEvidence: Boolean?
+    ) -> Unit = { _, _, _ -> },
+    onClearSmsDrafts: () -> Unit = {},
+    onOpenSmsReviewCenter: (initialTab: Int) -> Unit = {}
 ) {
     val context = LocalContext.current
     val financeColors = LocalFinanceColors.current
@@ -276,6 +289,122 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+
+            // SMS Auto-Tracking & Category Controls
+            item { ArthaSectionLabel(title = "SMS Auto-Tracking & Categories") }
+            item {
+                val smsEnabled = profile?.smsMonitoringEnabled == true
+                val smsMode = SmsRecordingMode.fromRaw(profile?.smsRecordingMode ?: SmsRecordingMode.REVIEW.name)
+                val preserveEvidence = profile?.smsPreserveEvidence == true
+                val hasSmsPerm = SmsInboxReader.hasReadSmsPermission(context)
+
+                ArthaGroupedSurface(modifier = Modifier.testTag("sms_settings_card")) {
+                    Column(
+                        modifier = Modifier.padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(14.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text("Live Financial SMS Monitoring", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = if (hasSmsPerm) {
+                                        "Monitors incoming bank, UPI, card, ATM, salary & EMI SMS. OTPs and promos are ignored immediately."
+                                    } else {
+                                        "Permission not granted yet. Enable from the SMS Review Center or paste SMS manually."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = smsEnabled,
+                                onCheckedChange = { onUpdateSmsPreferences(it, null, null) },
+                                modifier = Modifier.testTag("toggle_sms_monitoring")
+                            )
+                        }
+
+                        ArthaHairlineDivider(insetStart = 0.dp)
+
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("SMS Recording Mode", style = MaterialTheme.typography.titleSmall)
+                            ArthaSegmentedControl(
+                                items = listOf("Automatic", "Review", "Manual"),
+                                selectedIndex = SmsRecordingMode.entries.indexOf(smsMode).coerceAtLeast(1),
+                                onSelect = { idx -> onUpdateSmsPreferences(null, SmsRecordingMode.entries[idx], null) }
+                            )
+                            Text(
+                                text = smsMode.subtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+
+                        ArthaHairlineDivider(insetStart = 0.dp)
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(end = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text("Keep Redacted SMS Preview", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    text = "Off by default for maximum privacy. When enabled, stores only masked snippets (no OTPs or full account numbers).",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = preserveEvidence,
+                                onCheckedChange = { onUpdateSmsPreferences(null, null, it) },
+                                modifier = Modifier.testTag("toggle_sms_evidence")
+                            )
+                        }
+                    }
+
+                    ArthaHairlineDivider(insetStart = 16.dp)
+                    ArthaListRow(
+                        title = "Transaction Review Center",
+                        subtitle = "${uiState.smsReviewMetrics.awaitingReviewCount} awaiting review · ${uiState.smsReviewMetrics.autoRecordedCount} auto-recorded",
+                        leadingIcon = Icons.Rounded.Sms,
+                        showChevron = true,
+                        onClick = { onOpenSmsReviewCenter(0) },
+                        modifier = Modifier.testTag("settings_open_sms_review")
+                    )
+                    ArthaHairlineDivider(insetStart = 64.dp)
+                    ArthaListRow(
+                        title = "Categories & Automatic Rules",
+                        subtitle = "${uiState.effectiveCategories.count { !it.archived }} active categories · ${uiState.categoryRules.size} rules",
+                        leadingIcon = Icons.Rounded.Category,
+                        showChevron = true,
+                        onClick = { onOpenSmsReviewCenter(1) },
+                        modifier = Modifier.testTag("settings_open_categories")
+                    )
+                    ArthaHairlineDivider(insetStart = 64.dp)
+                    ArthaListRow(
+                        title = "Clear Ignored & Duplicate SMS Drafts",
+                        subtitle = "Removes ignored and duplicate SMS items without affecting your saved ledger",
+                        leadingIcon = Icons.Rounded.DeleteSweep,
+                        leadingTint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        onClick = onClearSmsDrafts,
+                        modifier = Modifier.testTag("settings_clear_sms_drafts")
+                    )
                 }
             }
 

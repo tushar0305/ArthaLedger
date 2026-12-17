@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.IntentFilter
+import android.provider.Telephony
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
@@ -36,6 +38,7 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.People
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.ShowChart
+import androidx.compose.material.icons.outlined.Sms
 import androidx.compose.material.icons.outlined.SpaceDashboard
 import androidx.compose.material.icons.rounded.AccountBalance
 import androidx.compose.material.icons.rounded.AccountTree
@@ -52,7 +55,9 @@ import androidx.compose.material.icons.rounded.People
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.ShowChart
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.SpaceDashboard
+import androidx.core.content.ContextCompat
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -85,6 +90,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -97,6 +103,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.model.BorrowerProfile
 import com.example.data.model.BriefingActionTarget
 import com.example.data.model.LendingValuation
+import com.example.data.sms.FinancialSmsReceiver
+import com.example.data.sms.SmsInboxReader
 import com.example.ui.components.PinLockOverlay
 import com.example.ui.navigation.ArthaBottomNavigationBar
 import com.example.ui.navigation.ArthaNavigationRail
@@ -127,16 +135,17 @@ import com.example.ui.screens.QuickActionType
 import com.example.ui.screens.RecordRepaymentSheet
 import com.example.ui.screens.ReportsScreen
 import com.example.ui.screens.SettingsScreen
+import com.example.ui.screens.SmsReviewCenterScreen
 import com.example.ui.screens.TransactionsScreen
 import com.example.ui.theme.DisplayFontFamily
 import com.example.ui.viewmodel.FinanceViewModel
 import kotlinx.coroutines.launch
 
 enum class NavGroup(val label: String) {
-    WORKSPACE("WORKSPACE"),
-    MONEY_CREDIT("MONEY & CREDIT"),
-    PLANNING_RECORDS("RECORDS & PLANNING"),
-    SYSTEM("PREFERENCES")
+    WORKSPACE("EVERYDAY"),
+    MONEY_CREDIT("MONEY & LOANS"),
+    PLANNING_RECORDS("PLAN & RECORDS"),
+    SYSTEM("SETTINGS")
 }
 
 enum class AppSection(
@@ -148,15 +157,15 @@ enum class AppSection(
     val group: NavGroup
 ) {
     OVERVIEW(
-        title = "Financial Overview",
-        shortLabel = "Overview",
+        title = "Home",
+        shortLabel = "Home",
         selectedIcon = Icons.Rounded.SpaceDashboard,
         unselectedIcon = Icons.Outlined.SpaceDashboard,
         inBottomBar = true,
         group = NavGroup.WORKSPACE
     ),
     ACTIVITY(
-        title = "Activity Timeline",
+        title = "Money Activity",
         shortLabel = "Activity",
         selectedIcon = Icons.Rounded.History,
         unselectedIcon = Icons.Outlined.History,
@@ -164,15 +173,15 @@ enum class AppSection(
         group = NavGroup.WORKSPACE
     ),
     LENDING(
-        title = "Money Lending",
-        shortLabel = "Lending",
+        title = "Money You Lent",
+        shortLabel = "Lent",
         selectedIcon = Icons.Rounded.People,
         unselectedIcon = Icons.Outlined.People,
         inBottomBar = true,
         group = NavGroup.MONEY_CREDIT
     ),
     OBLIGATIONS(
-        title = "Bills & Obligations",
+        title = "Bills & Due Dates",
         shortLabel = "Bills",
         selectedIcon = Icons.Rounded.EventNote,
         unselectedIcon = Icons.Outlined.EventNote,
@@ -180,8 +189,8 @@ enum class AppSection(
         group = NavGroup.MONEY_CREDIT
     ),
     INTELLIGENCE(
-        title = "Artha AI & Insights",
-        shortLabel = "Artha AI",
+        title = "Assistant",
+        shortLabel = "Assistant",
         selectedIcon = Icons.Rounded.AutoAwesome,
         unselectedIcon = Icons.Outlined.AutoAwesome,
         inBottomBar = true,
@@ -196,18 +205,26 @@ enum class AppSection(
         group = NavGroup.MONEY_CREDIT
     ),
     CAPITAL_FLOW(
-        title = "Capital Flow & ROI",
-        shortLabel = "Capital Flow",
+        title = "Where Money Goes",
+        shortLabel = "Money Flow",
         selectedIcon = Icons.Rounded.AccountTree,
         unselectedIcon = Icons.Outlined.AccountTree,
         inBottomBar = false,
         group = NavGroup.MONEY_CREDIT
     ),
     INCOME_EXPENSE(
-        title = "Income & Expenses",
-        shortLabel = "Cash Flow",
+        title = "Income & Spending",
+        shortLabel = "Income",
         selectedIcon = Icons.AutoMirrored.Rounded.TrendingUp,
         unselectedIcon = Icons.AutoMirrored.Outlined.TrendingUp,
+        inBottomBar = false,
+        group = NavGroup.MONEY_CREDIT
+    ),
+    SMS_REVIEW(
+        title = "Auto-Track (SMS)",
+        shortLabel = "Auto-Track",
+        selectedIcon = Icons.Rounded.Sms,
+        unselectedIcon = Icons.Outlined.Sms,
         inBottomBar = false,
         group = NavGroup.MONEY_CREDIT
     ),
@@ -220,23 +237,23 @@ enum class AppSection(
         group = NavGroup.MONEY_CREDIT
     ),
     TRANSACTIONS(
-        title = "Global Ledger",
-        shortLabel = "Ledger",
+        title = "All Transactions",
+        shortLabel = "Transactions",
         selectedIcon = Icons.AutoMirrored.Rounded.ReceiptLong,
         unselectedIcon = Icons.AutoMirrored.Outlined.ReceiptLong,
         inBottomBar = false,
         group = NavGroup.PLANNING_RECORDS
     ),
     PLANNING(
-        title = "Forecast & Planning",
-        shortLabel = "Planning",
+        title = "Future Estimate & Goals",
+        shortLabel = "Plan & Goals",
         selectedIcon = Icons.Rounded.ShowChart,
         unselectedIcon = Icons.Outlined.ShowChart,
         inBottomBar = false,
         group = NavGroup.PLANNING_RECORDS
     ),
     DOCUMENTS(
-        title = "Document Vault",
+        title = "Documents",
         shortLabel = "Documents",
         selectedIcon = Icons.Rounded.Description,
         unselectedIcon = Icons.Outlined.Description,
@@ -244,7 +261,7 @@ enum class AppSection(
         group = NavGroup.PLANNING_RECORDS
     ),
     CALENDAR(
-        title = "Calendar & Alerts",
+        title = "Calendar",
         shortLabel = "Calendar",
         selectedIcon = Icons.Rounded.CalendarMonth,
         unselectedIcon = Icons.Outlined.CalendarMonth,
@@ -252,7 +269,7 @@ enum class AppSection(
         group = NavGroup.PLANNING_RECORDS
     ),
     REPORTS(
-        title = "Reports & Exports",
+        title = "Reports",
         shortLabel = "Reports",
         selectedIcon = Icons.Rounded.Assessment,
         unselectedIcon = Icons.Outlined.Assessment,
@@ -260,7 +277,7 @@ enum class AppSection(
         group = NavGroup.PLANNING_RECORDS
     ),
     SETTINGS(
-        title = "Security & Settings",
+        title = "Settings",
         shortLabel = "Settings",
         selectedIcon = Icons.Rounded.Settings,
         unselectedIcon = Icons.Outlined.Settings,
@@ -303,9 +320,11 @@ fun AppShell(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
+    val context = LocalContext.current
 
     var currentSection by remember { mutableStateOf(AppSection.OVERVIEW) }
     var intelligenceInitialTab by remember { mutableIntStateOf(0) }
+    var smsReviewInitialTab by remember { mutableIntStateOf(0) }
     var selectedBorrowerId by remember { mutableStateOf<String?>(null) }
     var selectedLoanId by remember { mutableStateOf<String?>(null) }
 
@@ -327,6 +346,31 @@ fun AppShell(
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Dynamic real-time financial SMS listener (active only when explicitly enabled + RECEIVE_SMS granted)
+    val smsMonitoringEnabled = uiState.userProfile?.smsMonitoringEnabled == true
+    DisposableEffect(context, smsMonitoringEnabled) {
+        if (smsMonitoringEnabled && SmsInboxReader.hasReceiveSmsPermission(context)) {
+            val receiver = FinancialSmsReceiver { rawSms ->
+                viewModel.processIncomingSms(rawSms)
+            }
+            val filter = IntentFilter(Telephony.Sms.Intents.SMS_RECEIVED_ACTION)
+            try {
+                ContextCompat.registerReceiver(context, receiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            } catch (_: SecurityException) {
+                // Gracefully ignore if permission was revoked concurrently
+            }
+            onDispose {
+                try {
+                    context.unregisterReceiver(receiver)
+                } catch (_: IllegalArgumentException) {
+                    // Already unregistered
+                }
+            }
+        } else {
+            onDispose { }
+        }
     }
 
     LaunchedEffect(snackbarMsg) {
@@ -359,6 +403,10 @@ fun AppShell(
             }
             BriefingActionTarget.DOCUMENTS -> AppSection.DOCUMENTS
             BriefingActionTarget.CAPITAL_FLOW -> AppSection.CAPITAL_FLOW
+            BriefingActionTarget.SMS_REVIEW -> {
+                smsReviewInitialTab = 0
+                AppSection.SMS_REVIEW
+            }
         }
     }
 
@@ -403,6 +451,8 @@ fun AppShell(
         if (activeBorrower != null) {
             BorrowerDetailScreen(
                 summary = activeBorrower,
+                accounts = uiState.accounts,
+                loanUtilizations = uiState.capitalFlowSummary.loanAnalyses,
                 onBack = { selectedBorrowerId = null },
                 onAddLendingForBorrower = {
                     preselectedBorrowerForLending = activeBorrower.borrower
@@ -531,13 +581,30 @@ fun AppShell(
                                 )
                                 AppSection.TRANSACTIONS -> TransactionsScreen(
                                     uiState = uiState,
-                                    onDeleteTransaction = viewModel::deleteLedgerTransaction
+                                    onDeleteTransaction = viewModel::deleteLedgerTransaction,
+                                    onLinkAsRefund = viewModel::linkTransactionAsRefund
                                 )
                                 AppSection.INCOME_EXPENSE -> IncomeExpenseScreen(
                                     uiState = uiState,
                                     onAddIncome = { activeSheet = ActiveQuickSheet.ADD_INCOME },
                                     onAddExpense = { activeSheet = ActiveQuickSheet.ADD_EXPENSE },
                                     onDeleteTransaction = viewModel::deleteLedgerTransaction
+                                )
+                                AppSection.SMS_REVIEW -> SmsReviewCenterScreen(
+                                    uiState = uiState,
+                                    initialTab = smsReviewInitialTab,
+                                    onUpdateSmsPreferences = viewModel::updateSmsPreferences,
+                                    onScanSmsInbox = { days -> viewModel.scanSmsInbox(context, days) },
+                                    onAnalyzePastedSms = viewModel::analyzePastedSms,
+                                    onApproveCandidate = viewModel::approveSmsCandidate,
+                                    onIgnoreCandidate = viewModel::ignoreSmsCandidate,
+                                    onAcceptSuggestedRule = viewModel::acceptSuggestedCategoryRule,
+                                    onSaveCategory = viewModel::saveCategory,
+                                    onArchiveOrDeleteCategory = viewModel::deleteCategory,
+                                    onSaveCategoryRuleDetailed = { kw, cat, dir, sub, field ->
+                                        viewModel.saveCategoryRuleDetailed(kw, cat, dir, sub, field, "USER")
+                                    },
+                                    onDeleteCategoryRule = viewModel::deleteCategoryRule
                                 )
                                 AppSection.ACCOUNTS -> AccountsAssetsScreen(
                                     uiState = uiState,
@@ -586,7 +653,13 @@ fun AppShell(
                                     onLockNow = viewModel::lockNow,
                                     onSignOut = onSignOut,
                                     onFeedbackMessage = viewModel::postMessage,
-                                    onUpdateAiPreferences = viewModel::updateAiPreferences
+                                    onUpdateAiPreferences = viewModel::updateAiPreferences,
+                                    onUpdateSmsPreferences = viewModel::updateSmsPreferences,
+                                    onOpenSmsReviewCenter = { tab ->
+                                        smsReviewInitialTab = tab
+                                        currentSection = AppSection.SMS_REVIEW
+                                    },
+                                    onClearSmsDrafts = { viewModel.clearSmsCandidates(includeApproved = false) }
                                 )
                             }
                         }
@@ -819,10 +892,11 @@ fun AppShell(
             ActiveQuickSheet.ADD_LENDING -> AddLendingSheet(
                 borrowers = uiState.borrowers,
                 accounts = uiState.accounts,
+                loanAnalyses = uiState.capitalFlowSummary.loanAnalyses,
                 preselectedBorrower = preselectedBorrowerForLending,
                 onDismiss = { activeSheet = ActiveQuickSheet.NONE },
-                onSubmit = { bId, name, phone, principal, lDate, method, srcAcc, intApp, rateBps, ratePeriod, intType, fixedPaise, compFreq, repType, expDate, repFreq, notes, att ->
-                    viewModel.addLending(bId, name, phone, principal, lDate, method, srcAcc, intApp, rateBps, ratePeriod, intType, fixedPaise, compFreq, repType, expDate, repFreq, notes, att)
+                onSubmit = { bId, name, phone, principal, lDate, method, srcAcc, loanId, loanName, intApp, rateBps, ratePeriod, intType, fixedPaise, compFreq, repType, expDate, repFreq, notes, att ->
+                    viewModel.addLending(bId, name, phone, principal, lDate, method, srcAcc, loanId, loanName, intApp, rateBps, ratePeriod, intType, fixedPaise, compFreq, repType, expDate, repFreq, notes, att)
                 }
             )
             ActiveQuickSheet.RECORD_REPAYMENT -> RecordRepaymentSheet(
@@ -849,7 +923,8 @@ fun AppShell(
                     viewModel.addIncomeOrExpense(isInc, amt, cat, date, method, accId, rec, recDay, notes, att)
                 },
                 onSuggestCategory = viewModel::suggestCategory,
-                onSaveCategoryRule = viewModel::saveCategoryRule
+                onSaveCategoryRule = viewModel::saveCategoryRule,
+                effectiveCategories = uiState.effectiveCategories
             )
             ActiveQuickSheet.ADD_EXPENSE -> AddIncomeExpenseSheet(
                 initialIsIncome = false,
@@ -859,7 +934,8 @@ fun AppShell(
                     viewModel.addIncomeOrExpense(isInc, amt, cat, date, method, accId, rec, recDay, notes, att)
                 },
                 onSuggestCategory = viewModel::suggestCategory,
-                onSaveCategoryRule = viewModel::saveCategoryRule
+                onSaveCategoryRule = viewModel::saveCategoryRule,
+                effectiveCategories = uiState.effectiveCategories
             )
             ActiveQuickSheet.ADD_ACCOUNT -> AddAccountSheet(
                 onDismiss = { activeSheet = ActiveQuickSheet.NONE },

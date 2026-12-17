@@ -325,7 +325,9 @@ data class SpendingIntelligence(
     val savingsRatePercent: Float = 0f,
     val categoryBreakdown: List<CategorySpendSummary> = emptyList(),
     val topMerchantsOrNotes: List<Pair<String, Long>> = emptyList(),
-    val anomalies: List<SpendingAnomaly> = emptyList()
+    val anomalies: List<SpendingAnomaly> = emptyList(),
+    val grossThisMonthSpendPaise: Long = thisMonthSpendPaise,
+    val thisMonthRefundedPaise: Long = 0L
 )
 
 data class DetectedRecurringPayment(

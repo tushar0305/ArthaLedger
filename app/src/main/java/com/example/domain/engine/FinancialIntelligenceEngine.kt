@@ -384,34 +384,109 @@ object FinancialIntelligenceEngine {
             val t = LedgerTxType.fromRaw(it.txType)
             t == LedgerTxType.EXPENSE_PAID || t == LedgerTxType.FEES_AND_CHARGES || t == LedgerTxType.INTEREST_PAID
         }
+        val expenseById = expenseTxs.associateBy { it.id }
+
+        // Pair refunds (explicitly linked via relatedEntityId, or Refunds category matching an earlier purchase)
+        val refundedByExpenseId = mutableMapOf<String, Long>()
+        val matchedRefundTxIds = mutableSetOf<String>()
+        val incomeTxs = ledger.filter { LedgerTxType.fromRaw(it.txType) == LedgerTxType.INCOME_RECEIVED }
+
+        // Pass 1: Explicit links (created via TransactionDetailSheet or SMS Review Center)
+        for (tx in incomeTxs) {
+            val targetId = tx.relatedEntityId?.takeIf { it.isNotBlank() } ?: continue
+            val orig = expenseById[targetId] ?: continue
+            val alreadyRefunded = refundedByExpenseId[targetId] ?: 0L
+            val remaining = (orig.amountPaise - alreadyRefunded).coerceAtLeast(0L)
+            val credit = tx.amountPaise.coerceAtMost(remaining)
+            if (credit > 0L) {
+                refundedByExpenseId[targetId] = alreadyRefunded + credit
+                matchedRefundTxIds.add(tx.id)
+            }
+        }
+
+        // Pass 2: Unlinked transactions categorized as "Refunds" matched to recent purchases by merchant/amount
+        val fortyFiveDaysMs = 45L * 86_400_000L
+        for (tx in incomeTxs) {
+            if (tx.id in matchedRefundTxIds) continue
+            val isRefundCategory = tx.category.equals("Refunds", ignoreCase = true) ||
+                tx.category.equals("Refund", ignoreCase = true)
+            if (!isRefundCategory) continue
+
+            val refundEntity = tx.relatedEntityName
+                ?.removePrefix("Refund for ")
+                ?.trim()
+                ?.lowercase(Locale.ENGLISH)
+                .orEmpty()
+
+            val candidate = expenseTxs
+                .filter { exp ->
+                    val alreadyRefunded = refundedByExpenseId[exp.id] ?: 0L
+                    val remaining = exp.amountPaise - alreadyRefunded
+                    remaining >= tx.amountPaise &&
+                        exp.dateMillis <= tx.dateMillis &&
+                        (tx.dateMillis - exp.dateMillis) <= fortyFiveDaysMs
+                }
+                .sortedWith(
+                    compareByDescending<LedgerTransaction> { exp ->
+                        val expEntity = (exp.relatedEntityName ?: exp.notes ?: "").lowercase(Locale.ENGLISH)
+                        refundEntity.isNotBlank() && expEntity.isNotBlank() &&
+                            (expEntity.contains(refundEntity) || refundEntity.contains(expEntity))
+                    }
+                        .thenByDescending { it.amountPaise == tx.amountPaise }
+                        .thenByDescending { it.dateMillis }
+                )
+                .firstOrNull { exp ->
+                    val expEntity = (exp.relatedEntityName ?: exp.notes ?: "").lowercase(Locale.ENGLISH)
+                    val merchantMatch = refundEntity.isNotBlank() && expEntity.isNotBlank() &&
+                        (expEntity.contains(refundEntity) || refundEntity.contains(expEntity))
+                    merchantMatch || exp.amountPaise == tx.amountPaise
+                }
+
+            if (candidate != null) {
+                val alreadyRefunded = refundedByExpenseId[candidate.id] ?: 0L
+                val remaining = (candidate.amountPaise - alreadyRefunded).coerceAtLeast(0L)
+                val credit = tx.amountPaise.coerceAtMost(remaining)
+                if (credit > 0L) {
+                    refundedByExpenseId[candidate.id] = alreadyRefunded + credit
+                    matchedRefundTxIds.add(tx.id)
+                }
+            }
+        }
+
+        fun netAmount(tx: LedgerTransaction): Long =
+            (tx.amountPaise - (refundedByExpenseId[tx.id] ?: 0L)).coerceAtLeast(0L)
+
         val thisMonthIncome = ledger
             .filter {
                 it.dateMillis in thisMonthStart..thisMonthEnd &&
+                    it.id !in matchedRefundTxIds &&
                     (LedgerTxType.fromRaw(it.txType) == LedgerTxType.INCOME_RECEIVED ||
                         LedgerTxType.fromRaw(it.txType) == LedgerTxType.INTEREST_RECEIVED)
             }
             .sumOf { it.amountPaise }
 
-        val todaySpend = expenseTxs.filter { it.dateMillis >= todayStart }.sumOf { it.amountPaise }
-        val weekSpend = expenseTxs.filter { it.dateMillis >= weekStart }.sumOf { it.amountPaise }
+        val todaySpend = expenseTxs.filter { it.dateMillis >= todayStart }.sumOf { netAmount(it) }
+        val weekSpend = expenseTxs.filter { it.dateMillis >= weekStart }.sumOf { netAmount(it) }
         val thisMonthTxs = expenseTxs.filter { it.dateMillis in thisMonthStart..thisMonthEnd }
         val lastMonthTxs = expenseTxs.filter { it.dateMillis in lastMonthStart..lastMonthEnd }
 
-        val thisMonthSpend = thisMonthTxs.sumOf { it.amountPaise }
-        val lastMonthSpend = lastMonthTxs.sumOf { it.amountPaise }
+        val grossThisMonthSpend = thisMonthTxs.sumOf { it.amountPaise }
+        val thisMonthSpend = thisMonthTxs.sumOf { netAmount(it) }
+        val thisMonthRefunded = (grossThisMonthSpend - thisMonthSpend).coerceAtLeast(0L)
+        val lastMonthSpend = lastMonthTxs.sumOf { netAmount(it) }
         val momDelta = if (lastMonthSpend > 0L) {
             ((thisMonthSpend - lastMonthSpend).toFloat() / lastMonthSpend.toFloat()) * 100f
         } else 0f
 
-        val fixedSpend = thisMonthTxs.filter { it.category in FinanceCategories.fixedExpenseCategories }.sumOf { it.amountPaise }
+        val fixedSpend = thisMonthTxs.filter { it.category in FinanceCategories.fixedExpenseCategories }.sumOf { netAmount(it) }
         val variableSpend = (thisMonthSpend - fixedSpend).coerceAtLeast(0L)
 
         val savingsRate = if (thisMonthIncome > 0L) {
             (((thisMonthIncome - thisMonthSpend).toFloat() / thisMonthIncome.toFloat()) * 100f).coerceIn(-200f, 100f)
         } else 0f
 
-        val currentByCat = thisMonthTxs.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { it.amountPaise } }
-        val prevByCat = lastMonthTxs.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { it.amountPaise } }
+        val currentByCat = thisMonthTxs.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { netAmount(it) } }
+        val prevByCat = lastMonthTxs.groupBy { it.category }.mapValues { (_, list) -> list.sumOf { netAmount(it) } }
         val allCats = (currentByCat.keys + prevByCat.keys).distinct()
 
         val breakdown = allCats.map { cat ->
@@ -431,10 +506,12 @@ object FinancialIntelligenceEngine {
 
         val topMerchants = thisMonthTxs
             .mapNotNull { tx ->
+                val net = netAmount(tx)
+                if (net <= 0L) return@mapNotNull null
                 val label = tx.relatedEntityName?.takeIf { it.isNotBlank() }
                     ?: tx.notes?.trim()?.takeIf { it.isNotBlank() }
                     ?: return@mapNotNull null
-                label to tx.amountPaise
+                label to net
             }
             .groupBy { it.first }
             .map { (k, v) -> k to v.sumOf { it.second } }
@@ -460,19 +537,21 @@ object FinancialIntelligenceEngine {
                 )
             }
 
-        if (thisMonthTxs.size >= 4) {
-            val avg = thisMonthSpend / thisMonthTxs.size
-            val largeOutlier = thisMonthTxs
-                .filter { it.amountPaise >= 500_000L && it.amountPaise >= (avg * 25L) / 10L }
-                .maxByOrNull { it.amountPaise }
+        val activeMonthTxs = thisMonthTxs.filter { netAmount(it) > 0L }
+        if (activeMonthTxs.size >= 4 && thisMonthSpend > 0L) {
+            val avg = thisMonthSpend / activeMonthTxs.size
+            val largeOutlier = activeMonthTxs
+                .filter { netAmount(it) >= 500_000L && netAmount(it) >= (avg * 25L) / 10L }
+                .maxByOrNull { netAmount(it) }
             if (largeOutlier != null) {
+                val net = netAmount(largeOutlier)
                 val label = largeOutlier.relatedEntityName ?: largeOutlier.notes ?: largeOutlier.category
                 anomalies.add(
                     SpendingAnomaly(
                         id = "anom_tx_${largeOutlier.id}",
                         title = "Larger-than-usual expense noted",
-                        detail = "$label (${IndianCurrencyFormatter.formatPaise(largeOutlier.amountPaise)}) is above your typical expense size this month.",
-                        amountPaise = largeOutlier.amountPaise,
+                        detail = "$label (${IndianCurrencyFormatter.formatPaise(net)}) is above your typical expense size this month.",
+                        amountPaise = net,
                         category = largeOutlier.category
                     )
                 )
@@ -490,7 +569,9 @@ object FinancialIntelligenceEngine {
             savingsRatePercent = savingsRate,
             categoryBreakdown = breakdown,
             topMerchantsOrNotes = topMerchants,
-            anomalies = anomalies
+            anomalies = anomalies,
+            grossThisMonthSpendPaise = grossThisMonthSpend,
+            thisMonthRefundedPaise = thisMonthRefunded
         )
     }
 
@@ -1009,22 +1090,22 @@ object FinancialIntelligenceEngine {
             interpretation = "A 20%+ savings rate builds steady resilience; 30%+ accelerates debt freedom and long-term goals."
         ),
         HealthMetricExplanation(
-            title = "Debt-to-Income (EMI Burden)",
+            title = "EMI Share of Income",
             valueDisplay = "${"%.1f".format(Locale.ENGLISH, metrics.debtToIncomePercent)}%",
-            formula = "Total Active Monthly EMIs (${IndianCurrencyFormatter.formatPaise(metrics.totalMonthlyEmiPaise)}) ÷ Estimated Monthly Income",
-            interpretation = "Keeping EMI obligations under 35% of monthly income preserves healthy cash flow flexibility."
+            formula = "Total Monthly EMIs (${IndianCurrencyFormatter.formatPaise(metrics.totalMonthlyEmiPaise)}) ÷ Monthly Income",
+            interpretation = "Keeping monthly EMIs under 35% of income leaves comfortable room for bills and savings."
         ),
         HealthMetricExplanation(
             title = "Emergency Fund Coverage",
             valueDisplay = "${"%.1f".format(Locale.ENGLISH, metrics.emergencyFundMonths)} months",
-            formula = "Total Liquid Balances (${IndianCurrencyFormatter.formatPaise(metrics.totalLiquidityPaise)}) ÷ (Estimated Monthly Expenses + Monthly EMIs)",
-            interpretation = "Measures how many months your liquid cash and bank accounts can sustain essential outflows."
+            formula = "Cash & Bank Balances (${IndianCurrencyFormatter.formatPaise(metrics.totalLiquidityPaise)}) ÷ (Monthly Expenses + Monthly EMIs)",
+            interpretation = "Shows how many months your cash and bank balances can cover essential expenses and EMIs."
         ),
         HealthMetricExplanation(
-            title = "Lending Recovery Rate",
+            title = "Money Lent Recovery",
             valueDisplay = "${"%.1f".format(Locale.ENGLISH, metrics.lendingRecoveryPercent)}%",
-            formula = "Total Principal Repaid ÷ Total Original Principal Ever Lent",
-            interpretation = "Tracks principal returned to date; interest earned is tracked separately to avoid distorting principal recovery."
+            formula = "Principal Returned ÷ Total Principal Lent",
+            interpretation = "Tracks how much lent principal has come back; interest is tracked separately."
         )
     )
 }

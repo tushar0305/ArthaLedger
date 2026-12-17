@@ -164,7 +164,7 @@ fun ActivityScreen(
                     ) {
                         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = "Inflows",
+                                text = "Money In",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -179,7 +179,7 @@ fun ActivityScreen(
                             verticalArrangement = Arrangement.spacedBy(2.dp)
                         ) {
                             Text(
-                                text = "Outflows",
+                                text = "Money Out",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -199,7 +199,7 @@ fun ActivityScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "${filteredEvents.size} events · $upcomingCount upcoming",
+                            text = "${filteredEvents.size} items · $upcomingCount upcoming",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -209,7 +209,7 @@ fun ActivityScreen(
                                 .defaultMinSize(minHeight = 48.dp)
                                 .testTag("activity_open_full_ledger")
                         ) {
-                            Text("Full Ledger", style = MaterialTheme.typography.labelLarge)
+                            Text("All Transactions", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }

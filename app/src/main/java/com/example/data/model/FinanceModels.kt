@@ -335,12 +335,13 @@ object FinanceCategories {
     )
     val expenseCategories = listOf(
         "Food & Dining", "Groceries", "Shopping", "Transportation", "Fuel",
-        "Housing & Rent", "Utilities", "Entertainment", "Healthcare", "Travel",
-        "Education", "Subscriptions", "Personal Care", "Business Expenses",
+        "Housing & Rent", "Utilities", "Entertainment", "Healthcare", "Insurance",
+        "Travel", "Education", "Subscriptions", "Personal Care", "Business Expenses",
         "Loan Interest", "Electronics", "Family Expenses", "Other Expenses"
     )
     val activityCategories = listOf(
-        "Money Transfer", "Loan Disbursement", "Loan Repayment",
+        "Money Transfer", "Money Lent", "Money Received Back",
+        "Loan Disbursement", "Loan Repayment",
         "Credit Card Payment", "Investment", "Cash Withdrawal", "Account Transfer"
     )
     val fixedExpenseCategories = setOf(
@@ -375,6 +376,7 @@ object FinanceCategories {
         add("Utilities", CategoryGroupType.EXPENSE, "bolt", "#CA8A04", listOf("Electricity", "Internet & Wi-Fi", "Mobile Recharge", "Gas & Water"))
         add("Entertainment", CategoryGroupType.EXPENSE, "movie", "#DB2777", listOf("Movies", "Events", "Gaming"))
         add("Healthcare", CategoryGroupType.EXPENSE, "medical_services", "#DC2626", listOf("Pharmacy", "Doctor Visit", "Lab Tests"))
+        add("Insurance", CategoryGroupType.EXPENSE, "shield", "#0284C7", listOf("Health Insurance", "Life Insurance", "Vehicle Insurance"))
         add("Travel", CategoryGroupType.EXPENSE, "flight", "#2563EB", listOf("Flights", "Hotels", "Bus & Train"))
         add("Education", CategoryGroupType.EXPENSE, "school", "#4F46E5", listOf("Courses", "Books", "Tuition"))
         add("Subscriptions", CategoryGroupType.EXPENSE, "subscriptions", "#9333EA", listOf("Streaming", "Software & Cloud", "Memberships"))
@@ -390,10 +392,13 @@ object FinanceCategories {
         add("Refunds", CategoryGroupType.INCOME, "replay", "#0284C7", listOf("Merchant Refund", "Cashback"))
         add("Freelance Income", CategoryGroupType.INCOME, "laptop", "#0891B2", listOf("Consulting", "Project Fee"))
         add("Investment Returns", CategoryGroupType.INCOME, "trending_up", "#15803D", listOf("Dividends", "Capital Gains"))
+        add("Rental Income", CategoryGroupType.INCOME, "home", "#0D9488", listOf("House Rent", "Commercial Rent"))
         add("Other Income", CategoryGroupType.INCOME, "account_balance_wallet", "#64748B", emptyList())
 
         // Other Financial Activities
         add("Money Transfer", CategoryGroupType.FINANCIAL_ACTIVITY, "swap_horiz", "#475569", listOf("Family Transfer", "Self Transfer"))
+        add("Money Lent", CategoryGroupType.FINANCIAL_ACTIVITY, "call_made", "#D97706", listOf("Friend / Family", "Business Loan Given"))
+        add("Money Received Back", CategoryGroupType.FINANCIAL_ACTIVITY, "call_received", "#059669", listOf("Principal Back", "Interest Received"))
         add("Loan Disbursement", CategoryGroupType.FINANCIAL_ACTIVITY, "account_balance", "#0F766E", emptyList())
         add("Loan Repayment", CategoryGroupType.FINANCIAL_ACTIVITY, "credit_score", "#B45309", listOf("EMI", "Prepayment"))
         add("Credit Card Payment", CategoryGroupType.FINANCIAL_ACTIVITY, "credit_card", "#6366F1", emptyList())

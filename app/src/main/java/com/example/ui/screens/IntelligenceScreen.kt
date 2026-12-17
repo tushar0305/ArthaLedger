@@ -87,11 +87,12 @@ import com.example.ui.viewmodel.AiAssistantUiState
 import com.example.ui.viewmodel.FinanceUiState
 
 private val STARTER_PROMPTS = listOf(
-    "Who owes me the most right now?",
-    "What bills & EMIs are due in the next 30 days?",
-    "Which loan should I prioritize prepaying first?",
-    "Summarize my spending vs savings this month",
-    "Can I afford a ₹50,000 purchase next month?"
+    "How much did I spend this month?",
+    "What payments are due this week?",
+    "Where did my loan money go?",
+    "Am I earning more than my loan costs?",
+    "What happens if I prepay ₹50,000?",
+    "Where did my salary go?"
 )
 
 @Composable
@@ -323,7 +324,7 @@ private fun AiAssistantTab(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Text(
-                                text = "Receivables, loan prepayments, upcoming cash flow, or affordability.",
+                                text = "Ask in plain English about your spending, loans, bills, or savings.",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -610,10 +611,17 @@ private fun SpendingAndLendingInsightsTab(
                         trackColor = financeColors.goldAccent.copy(alpha = 0.28f),
                         height = 8.dp
                     )
-                    KeyValueRow("Fixed Essentials (${(fixedRatio * 100).toInt()}%)", IndianCurrencyFormatter.formatPaise(spend.fixedExpensesPaise))
-                    KeyValueRow("Variable / Discretionary (${((1f - fixedRatio) * 100).toInt()}%)", IndianCurrencyFormatter.formatPaise(spend.variableExpensesPaise))
+                    KeyValueRow("Fixed Bills & Essentials (${(fixedRatio * 100).toInt()}%)", IndianCurrencyFormatter.formatPaise(spend.fixedExpensesPaise))
+                    KeyValueRow("Everyday & Flexible Spend (${((1f - fixedRatio) * 100).toInt()}%)", IndianCurrencyFormatter.formatPaise(spend.variableExpensesPaise))
+                    if (spend.thisMonthRefundedPaise > 0L) {
+                        KeyValueRow(
+                            label = "Refunds Offset (Gross ${IndianCurrencyFormatter.formatPaise(spend.grossThisMonthSpendPaise)})",
+                            value = "-${IndianCurrencyFormatter.formatPaise(spend.thisMonthRefundedPaise)}",
+                            valueColor = financeColors.positive
+                        )
+                    }
                     KeyValueRow(
-                        label = "Observed Savings Rate",
+                        label = "Monthly Savings Rate",
                         value = "${spend.savingsRatePercent.toInt()}%",
                         valueColor = if (spend.savingsRatePercent >= 20f) financeColors.positive else financeColors.warning,
                         boldValue = true
@@ -652,7 +660,7 @@ private fun SpendingAndLendingInsightsTab(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        KeyValueRow("Effective Annualized Yield", "${"%.1f".format(lending.effectiveAnnualizedYieldPercent)}% p.a.", valueColor = financeColors.positive, boldValue = true)
+                        KeyValueRow("Avg. Interest Earned", "${"%.1f".format(lending.effectiveAnnualizedYieldPercent)}% p.a.", valueColor = financeColors.positive, boldValue = true)
                         KeyValueRow("Expected Receipts (30d)", IndianCurrencyFormatter.formatPaise(lending.expectedNext30DaysPaise))
                         if (lending.concentrationNote.isNotBlank()) {
                             Text(lending.concentrationNote, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)

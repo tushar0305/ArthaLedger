@@ -9,12 +9,17 @@ import com.example.data.model.AiChatMessage
 import com.example.data.model.BorrowerSummary
 import com.example.data.model.CapitalFlowDashboardSummary
 import com.example.data.model.DashboardMetrics
+import com.example.data.model.DateRangePreset
+import com.example.data.model.DetectedRecurringPayment
 import com.example.data.model.DocumentExtractionDraft
 import com.example.data.model.DocumentType
+import com.example.data.model.EmiScheduleStatus
 import com.example.data.model.FinanceCategories
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialGoal
 import com.example.data.model.FinancialObligation
+import com.example.data.model.LedgerTransaction
+import com.example.data.model.LedgerTxType
 import com.example.data.model.LendingPortfolioIntelligence
 import com.example.data.model.LoanValuation
 import com.example.data.model.ScenarioHorizonSummary
@@ -22,14 +27,23 @@ import com.example.data.model.SpendingIntelligence
 import com.example.domain.engine.FinanceDateUtils
 import com.example.domain.engine.FinancialIntelligenceEngine
 import com.example.domain.engine.IndianCurrencyFormatter
+import com.example.domain.engine.LoanEmiEngine
 import com.google.firebase.Firebase
+import com.google.firebase.ai.GenerativeModel
 import com.google.firebase.ai.ai
+import com.google.firebase.ai.type.QuotaExceededException
+import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
+import com.google.firebase.ai.type.ServerException
+import com.google.firebase.ai.type.ThinkingLevel
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
+import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withContext
@@ -39,6 +53,29 @@ import java.io.InputStream
 import java.util.Locale
 
 private const val TAG = "ArthaAiService"
+private const val PRIMARY_TIMEOUT_MS = 25_000L
+private const val FALLBACK_TIMEOUT_MS = 35_000L
+
+private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
+private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
+private val TRANSIENT_SERVER_ERROR_PHRASES = listOf(
+    "unavailable",
+    "overloaded",
+    "high demand",
+    "resource exhausted",
+    "resource_exhausted",
+    "quota",
+    "rate limit",
+    "too many requests",
+    "deadline exceeded",
+)
+
+data class SmsAiEnrichmentResult(
+    val merchantName: String,
+    val suggestedCategory: String,
+    val categoryReason: String,
+    val confidenceScore: Int
+)
 
 /**
  * Firebase AI Logic service powering Artha Ledger's Financial Assistant,
@@ -46,6 +83,8 @@ private const val TAG = "ArthaAiService"
  *
  * Security & Financial Integrity Contract:
  * - Routes strictly through `Firebase.ai` protected by Firebase App Check (no client API key).
+ * - Uses `gemini-4-hydrogen` (`ThinkingLevel.LOW`) with split-timeout failover to
+ *   `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`).
  * - Never performs primary financial arithmetic; reasons strictly over deterministic snapshot values.
  * - Minimizes PII (excludes email, phone numbers, raw account numbers, PIN hashes).
  * - Never executes transactions autonomously; document extractions are untrusted until user review.
@@ -55,12 +94,12 @@ class ArthaAiService {
     private val chatSystemInstruction = content {
         text(
             """
-            You are Artha AI, a calm, trustworthy, personal financial analyst inside the Artha Ledger app.
+            You are Artha AI, a calm, trustworthy, everyday personal money assistant inside Artha Ledger.
             Rules you MUST follow strictly:
             1. Use ONLY the verified deterministic financial numbers provided in the FINANCIAL_SNAPSHOT context. NEVER invent, guess, or fabricate balances, dates, borrowers, loans, or transactions.
             2. Clearly distinguish ACTUAL recorded figures from ESTIMATES or PROJECTIONS whenever discussing forecasts, expected repayments, or savings.
             3. Reference specific accounts, borrowers, loans, categories, or obligations from the snapshot so the user can verify every statement.
-            4. Keep tone supportive, clear, concise, and non-judgmental. Never shame spending.
+            4. Explain things in simple, jargon-free everyday English suitable for someone with zero accounting background. Never shame spending.
             5. Use Indian Rupee formatting (₹ with Lakhs/Crores or Indian commas) matching the snapshot.
             6. You CANNOT autonomously transfer money, pay bills, or edit records. If an action is needed, guide the user on which section of Artha Ledger to open.
             7. If the snapshot lacks data to answer a question, say so plainly and tell the user what record to add.
@@ -69,11 +108,24 @@ class ArthaAiService {
         )
     }
 
-    private val chatModel by lazy {
+    private fun createChatModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
-            systemInstruction = chatSystemInstruction
+            modelName = modelName,
+            systemInstruction = chatSystemInstruction,
+            generationConfig = generationConfig {
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
+            }
         )
+
+    private val chatPrimaryModel by lazy {
+        // gemini-4-hydrogen defaults to HIGH and rejects MINIMAL with HTTP 400; LOW minimizes latency safely.
+        createChatModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val chatFallbackModel by lazy {
+        createChatModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val documentExtractionSchema = Schema.obj(
@@ -99,14 +151,25 @@ class ArthaAiService {
         )
     )
 
-    private val documentModel by lazy {
+    private fun createDocumentModel(modelName: String, level: ThinkingLevel): GenerativeModel =
         Firebase.ai.generativeModel(
-            modelName = "gemini-3.8-flash",
+            modelName = modelName,
             generationConfig = generationConfig {
                 responseMimeType = "application/json"
                 responseSchema = documentExtractionSchema
+                maxOutputTokens = 4096
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = level
+                }
             }
         )
+
+    private val documentPrimaryModel by lazy {
+        createDocumentModel(modelName = "gemini-4-hydrogen", level = ThinkingLevel.LOW)
+    }
+
+    private val documentFallbackModel by lazy {
+        createDocumentModel(modelName = "gemini-3.5-flash-lite", level = ThinkingLevel.MINIMAL)
     }
 
     private val fastSearchModel by lazy {
@@ -122,6 +185,10 @@ class ArthaAiService {
                     ),
                     optionalProperties = listOf("daysLookback")
                 )
+                maxOutputTokens = 2048
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             }
         )
     }
@@ -139,8 +206,48 @@ class ArthaAiService {
                         "confidenceBoost" to Schema.integer(description = "Confidence score 0 to 100 for this classification")
                     )
                 )
+                maxOutputTokens = 1024
+                thinkingConfig = thinkingConfig {
+                    thinkingLevel = ThinkingLevel.MINIMAL
+                }
             }
         )
+    }
+
+    private fun isTransientAiFailure(e: Exception): Boolean {
+        if (e is RequestTimeoutException || e is QuotaExceededException) {
+            return true
+        }
+        if (e is ServerException) {
+            val message = e.message.orEmpty().lowercase(Locale.ENGLISH)
+            if ("app check" in message || NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message)) {
+                return false
+            }
+            return TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(message) ||
+                TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
+        }
+        return false
+    }
+
+    private suspend fun <T> runWithFallback(
+        primary: GenerativeModel,
+        fallback: GenerativeModel,
+        block: suspend (GenerativeModel) -> T
+    ): T {
+        try {
+            return withTimeout(PRIMARY_TIMEOUT_MS) { block(primary) }
+        } catch (e: TimeoutCancellationException) {
+            currentCoroutineContext().ensureActive()
+            Log.w(TAG, "Primary model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            if (!isTransientAiFailure(e)) {
+                throw e
+            }
+            Log.w(TAG, "Primary model hit transient error; falling back", e)
+        }
+        return withTimeout(FALLBACK_TIMEOUT_MS) { block(fallback) }
     }
 
     /**
@@ -158,6 +265,8 @@ class ArthaAiService {
         lendingIntel: LendingPortfolioIntelligence,
         scenarioForecasts: List<ScenarioHorizonSummary>,
         capitalFlow: CapitalFlowDashboardSummary = CapitalFlowDashboardSummary(),
+        detectedRecurring: List<DetectedRecurringPayment> = emptyList(),
+        ledger: List<LedgerTransaction> = emptyList(),
         nowMillis: Long = System.currentTimeMillis()
     ): String {
         val sb = StringBuilder()
@@ -170,7 +279,7 @@ class ArthaAiService {
         sb.appendLine("- Total Active Loan Principal Owed: ${IndianCurrencyFormatter.formatPaise(metrics.totalOutstandingLoansPaise)} across ${metrics.activeLoansCount} active loan(s)")
         sb.appendLine("- Total Monthly EMI Obligation: ${IndianCurrencyFormatter.formatPaise(metrics.totalMonthlyEmiPaise)}")
         sb.appendLine("- Net Worth: ${IndianCurrencyFormatter.formatPaise(metrics.netWorthPaise)} (Assets ${IndianCurrencyFormatter.formatPaise(metrics.totalAssetsPaise)} - Liabilities ${IndianCurrencyFormatter.formatPaise(metrics.totalLiabilitiesPaise)})")
-        sb.appendLine("- Monthly Savings: ${IndianCurrencyFormatter.formatPaise(metrics.monthlySavingsPaise)} | Savings Rate: ${"%.1f".format(Locale.ENGLISH, metrics.savingsRatePercent)}% | DTI: ${"%.1f".format(Locale.ENGLISH, metrics.debtToIncomePercent)}% | Emergency Fund: ${"%.1f".format(Locale.ENGLISH, metrics.emergencyFundMonths)} months")
+        sb.appendLine("- Monthly Savings: ${IndianCurrencyFormatter.formatPaise(metrics.monthlySavingsPaise)} | Savings Rate: ${"%.1f".format(Locale.ENGLISH, metrics.savingsRatePercent)}% | EMI-to-Income Ratio: ${"%.1f".format(Locale.ENGLISH, metrics.debtToIncomePercent)}% | Emergency Fund: ${"%.1f".format(Locale.ENGLISH, metrics.emergencyFundMonths)} months")
         sb.appendLine("- Interest Earned (Received): ${IndianCurrencyFormatter.formatPaise(metrics.totalInterestEarnedPaise)} | Interest Paid on Loans: ${IndianCurrencyFormatter.formatPaise(metrics.totalInterestPaidPaise)}")
 
         sb.appendLine("\nACCOUNTS (Active, Masked):")
@@ -181,10 +290,40 @@ class ArthaAiService {
         }
 
         sb.appendLine("\nSPENDING INTELLIGENCE (This Month vs Last Month):")
-        sb.appendLine("- This Month Spend: ${IndianCurrencyFormatter.formatPaise(spending.thisMonthSpendPaise)} (Fixed: ${IndianCurrencyFormatter.formatPaise(spending.fixedExpensesPaise)}, Variable: ${IndianCurrencyFormatter.formatPaise(spending.variableExpensesPaise)})")
+        if (spending.thisMonthRefundedPaise > 0L) {
+            sb.appendLine("- This Month Net Spend: ${IndianCurrencyFormatter.formatPaise(spending.thisMonthSpendPaise)} (Gross ${IndianCurrencyFormatter.formatPaise(spending.grossThisMonthSpendPaise)} minus Refunds ${IndianCurrencyFormatter.formatPaise(spending.thisMonthRefundedPaise)}; Fixed: ${IndianCurrencyFormatter.formatPaise(spending.fixedExpensesPaise)}, Everyday/Flexible: ${IndianCurrencyFormatter.formatPaise(spending.variableExpensesPaise)})")
+        } else {
+            sb.appendLine("- This Month Spend: ${IndianCurrencyFormatter.formatPaise(spending.thisMonthSpendPaise)} (Fixed: ${IndianCurrencyFormatter.formatPaise(spending.fixedExpensesPaise)}, Everyday/Flexible: ${IndianCurrencyFormatter.formatPaise(spending.variableExpensesPaise)})")
+        }
         sb.appendLine("- Last Month Spend: ${IndianCurrencyFormatter.formatPaise(spending.lastMonthSpendPaise)} (MoM change: ${"%.1f".format(Locale.ENGLISH, spending.monthOverMonthDeltaPercent)}%)")
         spending.categoryBreakdown.take(6).forEach { cat ->
             sb.appendLine("  * ${cat.category}: ${IndianCurrencyFormatter.formatPaise(cat.currentMonthPaise)} (Last mo: ${IndianCurrencyFormatter.formatPaise(cat.previousMonthPaise)})")
+        }
+
+        val (thisMonthStart, thisMonthEnd) = FinanceDateUtils.rangeForPreset(DateRangePreset.THIS_MONTH, nowMillis)
+        val nonRefundIncomeTxs = ledger.filter { tx ->
+            tx.dateMillis in thisMonthStart..thisMonthEnd &&
+                LedgerTxType.fromRaw(tx.txType) == LedgerTxType.INCOME_RECEIVED &&
+                !tx.category.equals("Refunds", ignoreCase = true) &&
+                !tx.category.equals("Refund", ignoreCase = true)
+        }
+        val totalIncomeThisMonth = nonRefundIncomeTxs.sumOf { it.amountPaise } +
+            ledger.filter {
+                it.dateMillis in thisMonthStart..thisMonthEnd &&
+                    LedgerTxType.fromRaw(it.txType) == LedgerTxType.INTEREST_RECEIVED
+            }.sumOf { it.amountPaise }
+        if (totalIncomeThisMonth > 0L || spending.thisMonthSpendPaise > 0L) {
+            sb.appendLine("\nSALARY & INCOME ALLOCATION SUMMARY (THIS MONTH):")
+            sb.appendLine("- Total Recorded Income: ${IndianCurrencyFormatter.formatPaise(totalIncomeThisMonth)} | Net Spend: ${IndianCurrencyFormatter.formatPaise(spending.thisMonthSpendPaise)} | Remaining Monthly Surplus: ${IndianCurrencyFormatter.formatPaise(totalIncomeThisMonth - spending.thisMonthSpendPaise)}")
+            nonRefundIncomeTxs
+                .groupBy { it.category.ifBlank { "Income" } }
+                .mapValues { (_, txs) -> txs.sumOf { it.amountPaise } }
+                .entries
+                .sortedByDescending { it.value }
+                .take(4)
+                .forEach { (cat, sum) ->
+                    sb.appendLine("  * Income Source '$cat': ${IndianCurrencyFormatter.formatPaise(sum)}")
+                }
         }
 
         sb.appendLine("\nBORROWERS / MONEY LENT:")
@@ -206,15 +345,62 @@ class ArthaAiService {
             sb.appendLine("- ${lv.loan.loanName} (${lv.loan.lenderName}): Outstanding ${IndianCurrencyFormatter.formatPaise(lv.principalOutstandingPaise)}, Rate ${IndianCurrencyFormatter.formatBpsAsPercent(lv.loan.interestRateBps)}, EMI ${IndianCurrencyFormatter.formatPaise(lv.currentEmiPaise)}/mo, Remaining ${lv.remainingTenureMonths}m, Next EMI $nextEmi, Est. Remaining Interest ${IndianCurrencyFormatter.formatPaise(lv.remainingInterestEstimatePaise)}")
         }
 
-        sb.appendLine("\nUPCOMING OBLIGATIONS & BILLS:")
+        if (openLoans.isNotEmpty()) {
+            sb.appendLine("\nLOAN PREPAYMENT PREVIEW (IF PREPAYING UP TO ₹50,000 TODAY):")
+            openLoans.take(5).forEach { lv ->
+                val prepayPaise = minOf(5_000_000L, lv.principalOutstandingPaise)
+                val (interestSaved, monthsSaved) = LoanEmiEngine.estimatePrepaymentSavings(lv, prepayPaise)
+                sb.appendLine("- Prepay ${IndianCurrencyFormatter.formatPaise(prepayPaise)} on '${lv.loan.loanName}': Saves ~${IndianCurrencyFormatter.formatPaise(interestSaved)} interest and trims $monthsSaved month(s)")
+            }
+        }
+
+        val todayStart = FinanceDateUtils.startOfDay(nowMillis)
+        val sevenDaysOut = FinanceDateUtils.addDays(nowMillis, 7)
+        val dueEmis7d = openLoans.flatMap { lv ->
+            lv.schedule.filter { row ->
+                row.status == EmiScheduleStatus.OVERDUE ||
+                    row.status == EmiScheduleStatus.DUE_TODAY ||
+                    (row.status == EmiScheduleStatus.UPCOMING && row.dueDateMillis in todayStart..sevenDaysOut)
+            }.map { lv to it }
+        }
         val openObs = obligations.filter {
             val st = FinancialIntelligenceEngine.effectiveObligationStatus(it, nowMillis)
             st.name != "PAID" && st.name != "CANCELLED" && st.name != "SKIPPED"
         }.sortedBy { it.dueDateMillis }
+        val dueObs7d = openObs.filter { it.dueDateMillis in 1L..sevenDaysOut }
+        val expectedReceipts7d = openBorrowers.filter {
+            val nd = it.nextExpectedDateMillis ?: 0L
+            nd in 1L..sevenDaysOut
+        }
+
+        sb.appendLine("\nUPCOMING 7-DAY DUES & EXPECTED RECEIPTS:")
+        if (dueEmis7d.isEmpty() && dueObs7d.isEmpty() && expectedReceipts7d.isEmpty()) {
+            sb.appendLine("- No bills, EMIs, or borrower receipts due in the next 7 days")
+        } else {
+            dueEmis7d.take(6).forEach { (lv, row) ->
+                sb.appendLine("- EMI Due: ${lv.loan.loanName} (EMI #${row.emiNumber}) ${IndianCurrencyFormatter.formatPaise(row.emiAmountPaise)} due ${FinanceDateUtils.formatDate(row.dueDateMillis)} [${row.status.label}]")
+            }
+            dueObs7d.take(6).forEach { ob ->
+                val st = FinancialIntelligenceEngine.effectiveObligationStatus(ob, nowMillis)
+                sb.appendLine("- Bill/Commitment: ${ob.name} ${IndianCurrencyFormatter.formatPaise(ob.amountPaise)} due ${FinanceDateUtils.formatDate(ob.dueDateMillis)} [${st.label}]")
+            }
+            expectedReceipts7d.take(6).forEach { b ->
+                sb.appendLine("- Expected Repayment From ${b.borrower.name}: ${IndianCurrencyFormatter.formatPaise(b.totalOutstandingPaise)} due ${FinanceDateUtils.formatDate(b.nextExpectedDateMillis ?: 0L)}")
+            }
+        }
+
+        sb.appendLine("\nUPCOMING OBLIGATIONS & BILLS (ALL PENDING):")
         if (openObs.isEmpty()) sb.appendLine("- No pending bills/obligations tracked")
         else openObs.take(10).forEach { ob ->
             val st = FinancialIntelligenceEngine.effectiveObligationStatus(ob, nowMillis)
             sb.appendLine("- ${ob.name} (${ob.category}): ${IndianCurrencyFormatter.formatPaise(ob.amountPaise)}${if (ob.estimatedAmount) " [EST]" else ""}, Due ${FinanceDateUtils.formatDate(ob.dueDateMillis)}, Status=${st.label}")
+        }
+
+        if (detectedRecurring.isNotEmpty()) {
+            sb.appendLine("\nRECURRING PAYMENTS & SUBSCRIPTIONS:")
+            detectedRecurring.take(8).forEach { rec ->
+                sb.appendLine("- ${rec.title} (${rec.category}): ~${IndianCurrencyFormatter.formatPaise(rec.estimatedAmountPaise)} ${rec.frequencyLabel}, Next expected ${FinanceDateUtils.formatDate(rec.nextExpectedDateMillis)}")
+            }
         }
 
         sb.appendLine("\nGOALS:")
@@ -228,20 +414,25 @@ class ArthaAiService {
             sb.appendLine("- ${f.horizonLabel}: Expected=${IndianCurrencyFormatter.formatPaise(f.expectedBalancePaise)} (Optimistic=${IndianCurrencyFormatter.formatPaise(f.optimisticBalancePaise)}, Conservative=${IndianCurrencyFormatter.formatPaise(f.conservativeBalancePaise)}; Confirmed Outflows=${IndianCurrencyFormatter.formatPaise(f.confirmedOutflowsPaise)}, Estimated Outflows=${IndianCurrencyFormatter.formatPaise(f.estimatedOutflowsPaise)})")
         }
 
-        sb.appendLine("\nCAPITAL STRUCTURE, FUND UTILIZATION & ARBITRAGE:")
+        sb.appendLine("\nCAPITAL STRUCTURE, WHERE LOAN MONEY WENT & RETURNS VS COST:")
         val totalCombinedReturns = capitalFlow.totalRealizedReturnPaise + capitalFlow.totalAccruedReturnPaise + capitalFlow.totalUnrealizedReturnPaise
         sb.appendLine("- Own Net Capital: ${IndianCurrencyFormatter.formatPaise(capitalFlow.ownCapitalPaise)} | Borrowed Capital Outstanding: ${IndianCurrencyFormatter.formatPaise(capitalFlow.borrowedCapitalOutstandingPaise)} | Invested Capital: ${IndianCurrencyFormatter.formatPaise(capitalFlow.investedCapitalPaise)}")
         sb.appendLine("- Active Allocated Capital: ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalActiveAllocatedPaise)} (Loan-Funded Allocated: ${IndianCurrencyFormatter.formatPaise(capitalFlow.allocatedLoanCapitalPaise)}, Unallocated Loan Proceeds: ${IndianCurrencyFormatter.formatPaise(capitalFlow.unallocatedLoanCapitalPaise)})")
-        sb.appendLine("- Capital Returns vs. Borrowing Cost: Realized ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalRealizedReturnPaise)} + Accrued ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalAccruedReturnPaise)} + Unrealized ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalUnrealizedReturnPaise)} = ${IndianCurrencyFormatter.formatPaise(totalCombinedReturns)} vs Borrowing Cost To Date ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalBorrowingCostToDatePaise)} -> Net Benefit ${IndianCurrencyFormatter.formatPaise(capitalFlow.netTotalBenefitPaise, showPlusSign = true)}")
+        sb.appendLine("- Returns vs Loan Costs: Earned/Gained ${IndianCurrencyFormatter.formatPaise(totalCombinedReturns)} (Realized ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalRealizedReturnPaise)} + Accrued ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalAccruedReturnPaise)} + Unrealized ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalUnrealizedReturnPaise)}) vs Borrowing Cost To Date ${IndianCurrencyFormatter.formatPaise(capitalFlow.totalBorrowingCostToDatePaise)} -> Net Benefit ${IndianCurrencyFormatter.formatPaise(capitalFlow.netTotalBenefitPaise, showPlusSign = true)}")
         capitalFlow.loanAnalyses.take(6).forEach { lu ->
             val v = lu.loanValuation
-            sb.appendLine("  * Loan '${v.loan.loanName}': Disbursed ${IndianCurrencyFormatter.formatPaise(lu.disbursedPaise)}, Allocated ${IndianCurrencyFormatter.formatPaise(lu.allocatedPaise)} (${"%.0f".format(Locale.ENGLISH, lu.utilizationPercent)}%), Unallocated ${IndianCurrencyFormatter.formatPaise(lu.unallocatedPaise)}, Returns ${IndianCurrencyFormatter.formatPaise(lu.totalCombinedReturnPaise)} vs Cost To Date ${IndianCurrencyFormatter.formatPaise(lu.totalBorrowingCostToDatePaise)} -> Net ${IndianCurrencyFormatter.formatPaise(lu.netArbitrageTotalPaise, showPlusSign = true)} [${lu.verdictLabel}]")
+            sb.appendLine("  * Loan '${v.loan.loanName}': Disbursed ${IndianCurrencyFormatter.formatPaise(lu.disbursedPaise)}, Tracked/Used ${IndianCurrencyFormatter.formatPaise(lu.allocatedPaise)} (${"%.0f".format(Locale.ENGLISH, lu.utilizationPercent)}%), Untracked ${IndianCurrencyFormatter.formatPaise(lu.unallocatedPaise)}, Earned ${IndianCurrencyFormatter.formatPaise(lu.totalCombinedReturnPaise)} vs Cost To Date ${IndianCurrencyFormatter.formatPaise(lu.totalBorrowingCostToDatePaise)} -> Net ${IndianCurrencyFormatter.formatPaise(lu.netArbitrageTotalPaise, showPlusSign = true)} [${lu.verdictLabel}]")
+            lu.rootAllocations.take(6).forEach { alloc ->
+                sb.appendLine("    - Used for ${alloc.allocation.destinationName} (${alloc.allocation.destinationType}): ${IndianCurrencyFormatter.formatPaise(alloc.allocation.amountPaise)}, Earned ${IndianCurrencyFormatter.formatPaise(alloc.totalReturnPaise)}, Loan Cost ${IndianCurrencyFormatter.formatPaise(alloc.attributedBorrowingCostPaise)}, Net ${IndianCurrencyFormatter.formatPaise(alloc.netTotalBenefitPaise, showPlusSign = true)}")
+            }
         }
         return sb.toString()
     }
 
     /**
-     * Streams a multi-turn Gemini response grounded in the deterministic snapshot.
+     * Streams a multi-turn Gemini response grounded in the deterministic snapshot,
+     * with split-timeout failover from `gemini-4-hydrogen` (`ThinkingLevel.LOW`) to
+     * `gemini-3.5-flash-lite` (`ThinkingLevel.MINIMAL`).
      */
     fun streamFinancialChat(
         userPrompt: String,
@@ -259,14 +450,17 @@ class ArthaAiService {
             appendLine("USER QUESTION:")
             appendLine(userPrompt.trim())
         }
-        try {
-            withTimeout(60_000L) {
-                val chat = chatModel.startChat(history = chatHistory)
+
+        suspend fun streamAttempt(model: GenerativeModel, timeoutMs: Long): Boolean {
+            var emittedAny = false
+            withTimeout(timeoutMs) {
+                val chat = model.startChat(history = chatHistory)
                 val accumulated = StringBuilder()
                 chat.sendMessageStream(groundedPrompt).collect { chunk ->
                     val piece = chunk.text.orEmpty()
                     if (piece.isNotEmpty()) {
                         accumulated.append(piece)
+                        emittedAny = true
                         emit(accumulated.toString())
                     }
                 }
@@ -274,14 +468,44 @@ class ArthaAiService {
                     throw IllegalStateException("Artha AI returned an empty response. Please try again.")
                 }
             }
+            return emittedAny
+        }
+
+        var emittedAny = false
+        var shouldFallback = false
+        try {
+            emittedAny = streamAttempt(chatPrimaryModel, PRIMARY_TIMEOUT_MS)
         } catch (e: TimeoutCancellationException) {
-            Log.e(TAG, "Streaming chat timed out", e)
-            throw IllegalStateException("AI response timed out after 60 seconds. Please try again.")
+            currentCoroutineContext().ensureActive()
+            if (emittedAny) {
+                Log.e(TAG, "Primary chat stream timed out mid-response", e)
+                throw IllegalStateException("AI response timed out. Please try again.")
+            }
+            Log.w(TAG, "Primary chat model timed out after ${PRIMARY_TIMEOUT_MS}ms; falling back", e)
+            shouldFallback = true
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Log.e(TAG, "Streaming chat failed", e)
-            throw e
+            if (emittedAny || !isTransientAiFailure(e)) {
+                Log.e(TAG, "Streaming chat failed", e)
+                throw e
+            }
+            Log.w(TAG, "Primary chat model hit transient error; falling back", e)
+            shouldFallback = true
+        }
+
+        if (shouldFallback) {
+            try {
+                streamAttempt(chatFallbackModel, FALLBACK_TIMEOUT_MS)
+            } catch (e: TimeoutCancellationException) {
+                Log.e(TAG, "Fallback streaming chat timed out", e)
+                throw IllegalStateException("AI response timed out. Please try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.e(TAG, "Fallback streaming chat failed", e)
+                throw e
+            }
         }
     }
 
@@ -304,7 +528,7 @@ class ArthaAiService {
 
     /**
      * Extracts structured financial metadata from an uploaded document image or text summary
-     * using Gemini 3.8 Flash structured JSON output.
+     * using `gemini-4-hydrogen` (`ThinkingLevel.LOW`) with split-timeout failover to `gemini-3.5-flash-lite`.
      * Results are ALWAYS treated as untrusted drafts requiring explicit user confirmation.
      */
     suspend fun extractDocumentMetadata(
@@ -332,16 +556,25 @@ class ArthaAiService {
             }
         }
 
+        val requestContent = content {
+            if (bitmap != null) image(bitmap)
+            text(prompt)
+        }
+
         try {
-            val response = withTimeout(60_000L) {
-                documentModel.generateContent(
-                    content {
-                        if (bitmap != null) image(bitmap)
-                        text(prompt)
-                    }
-                )
+            val jsonString = runWithFallback(
+                primary = documentPrimaryModel,
+                fallback = documentFallbackModel
+            ) { model ->
+                val buffer = StringBuilder()
+                model.generateContentStream(requestContent).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            val jsonString = response.text ?: throw IllegalStateException("AI returned an empty extraction response.")
+            if (jsonString.isBlank()) {
+                throw IllegalStateException("AI returned an empty extraction response.")
+            }
             val json = JSONObject(jsonString)
 
             val parsedDocType = DocumentType.fromRaw(json.optString("docType", docTypeHint.name))
@@ -382,7 +615,7 @@ class ArthaAiService {
             )
         } catch (e: TimeoutCancellationException) {
             Log.e(TAG, "Document extraction timed out", e)
-            throw IllegalStateException("Document extraction timed out after 60 seconds. Please retry.")
+            throw IllegalStateException("Document extraction timed out. Please retry.")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -396,12 +629,17 @@ class ArthaAiService {
      */
     suspend fun understandSearchQuery(query: String): Triple<List<String>, Int, String> {
         try {
-            val response = withTimeout(30_000L) {
-                fastSearchModel.generateContent(
+            val jsonString = withTimeout(30_000L) {
+                val buffer = StringBuilder()
+                fastSearchModel.generateContentStream(
                     "Extract search keywords and lookback days from this personal finance search query: \"$query\""
-                )
+                ).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            val json = JSONObject(response.text ?: throw IllegalStateException("Empty search parse"))
+            if (jsonString.isBlank()) throw IllegalStateException("Empty search parse")
+            val json = JSONObject(jsonString)
             val kwArr = json.optJSONArray("keywords")
             val keywords = buildList {
                 if (kwArr != null) {
@@ -443,10 +681,15 @@ class ArthaAiService {
             appendLine("Redacted SMS: ${redactedSnippet.take(350)}")
         }
         try {
-            val response = withTimeout(18_000L) {
-                smsEnrichmentModel.generateContent(prompt)
+            val jsonString = withTimeout(18_000L) {
+                val buffer = StringBuilder()
+                smsEnrichmentModel.generateContentStream(prompt).collect { chunk ->
+                    buffer.append(chunk.text.orEmpty())
+                }
+                buffer.toString()
             }
-            val json = JSONObject(response.text ?: return@withContext null)
+            if (jsonString.isBlank()) return@withContext null
+            val json = JSONObject(jsonString)
             val merchant = json.optString("merchantName", "").trim().take(80)
             val rawCategory = json.optString("suggestedCategory", "").trim()
             val validCategory = availableCategories.firstOrNull { it.equals(rawCategory, ignoreCase = true) }

@@ -529,7 +529,7 @@ service cloud.firestore {
           isValidLedgerEntry(incoming(), userId) &&
           incoming().userId == existing().userId &&
           incoming().createdAt == existing().createdAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['amountPaise', 'principalPortionPaise', 'interestPortionPaise', 'category', 'subcategory', 'dateMillis', 'paymentMethod', 'accountId', 'toAccountId', 'relatedEntityName', 'referenceId', 'recurring', 'recurringDay', 'sourceType', 'sourceFingerprint', 'confidenceScore', 'notes', 'attachmentUri', 'updatedAt']);
+          incoming().diff(existing()).affectedKeys().hasOnly(['amountPaise', 'principalPortionPaise', 'interestPortionPaise', 'category', 'subcategory', 'dateMillis', 'paymentMethod', 'accountId', 'toAccountId', 'relatedEntityId', 'relatedEntityName', 'referenceId', 'recurring', 'recurringDay', 'sourceType', 'sourceFingerprint', 'confidenceScore', 'notes', 'attachmentUri', 'updatedAt']);
         allow delete: if isOwner(userId) && isValidId(entryId);
       }
 

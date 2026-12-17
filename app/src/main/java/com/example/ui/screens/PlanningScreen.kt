@@ -107,7 +107,7 @@ fun PlanningScreen(
                 .testTag("planning_screen")
         ) {
             ArthaSegmentedControl(
-                items = listOf("Forecast", "What-If", "Goals"),
+                items = listOf("Future Estimate", "Try Scenarios", "Goals"),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -181,7 +181,7 @@ private fun ForecastTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         item {
-            ArthaSectionLabel(title = "Cash Flow Horizon")
+            ArthaSectionLabel(title = "Months to Estimate")
         }
 
         item {
@@ -218,22 +218,22 @@ private fun ForecastTab(
         item {
             ArthaGroupedSurface {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("Projected Closing Liquidity", style = MaterialTheme.typography.titleMedium)
+                    Text("Estimated Balance Over Time", style = MaterialTheme.typography.titleMedium)
                     ForecastBarChart(projections = projections)
                     ArthaHairlineDivider(insetStart = 0.dp)
                     KeyValueRow(
-                        "Future Receivables (${uiState.forecastMonths}M)",
+                        "Expected Payments Back (${uiState.forecastMonths}M)",
                         IndianCurrencyFormatter.formatPaise(totalUpcomingReceipts),
                         valueColor = financeColors.positive
                     )
                     KeyValueRow(
-                        "Future Loan EMIs (${uiState.forecastMonths}M)",
+                        "Upcoming Loan EMIs (${uiState.forecastMonths}M)",
                         IndianCurrencyFormatter.formatPaise(totalUpcomingEmis),
                         valueColor = financeColors.negative
                     )
                     val endBal = projections.lastOrNull()?.projectedClosingBalancePaise ?: uiState.metrics.totalLiquidityPaise
                     KeyValueRow(
-                        "Projected Balance (Month ${uiState.forecastMonths})",
+                        "Estimated Balance (Month ${uiState.forecastMonths})",
                         IndianCurrencyFormatter.formatPaise(endBal),
                         valueColor = if (endBal >= 0L) financeColors.positive else financeColors.negative,
                         boldValue = true
@@ -243,12 +243,12 @@ private fun ForecastTab(
         }
 
         if (uiState.scenarioForecasts.isNotEmpty()) {
-            item { ArthaSectionLabel(title = "Scenario Stress Test") }
+            item { ArthaSectionLabel(title = "Best vs. Careful Estimate") }
             item {
                 ArthaGroupedSurface {
                     Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         Text(
-                            "Separates confirmed obligations and EMIs from estimated variable flows.",
+                            "Separates fixed bills and EMIs from estimated everyday spending.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -478,7 +478,7 @@ private fun WhatIfTab(
         item {
             ArthaBanner(
                 icon = Icons.Rounded.Science,
-                text = "Projection Sandbox — What-If simulations never modify your real balances, loans, or lending records.",
+                text = "Try out ideas safely — changes here never affect your real accounts, loans, or balances.",
                 tint = financeColors.warning
             )
         }
@@ -492,7 +492,7 @@ private fun WhatIfTab(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text("Simulation Impact", style = MaterialTheme.typography.titleMedium)
+                            Text("What Changes", style = MaterialTheme.typography.titleMedium)
                             OutlinedButton(
                                 onClick = onResetWhatIf,
                                 shape = MaterialTheme.shapes.small,
@@ -505,27 +505,27 @@ private fun WhatIfTab(
                             }
                         }
                         ArthaHairlineDivider(insetStart = 0.dp)
-                        KeyValueRow("Baseline 12M Balance", IndianCurrencyFormatter.formatPaise(result.baselineEndBalancePaise))
+                        KeyValueRow("Current 12M Estimate", IndianCurrencyFormatter.formatPaise(result.baselineEndBalancePaise))
                         KeyValueRow(
-                            "Simulated 6M Balance",
+                            "New 6M Estimate",
                             IndianCurrencyFormatter.formatPaise(result.simulated6MonthBalancePaise),
                             if (result.simulated6MonthBalancePaise >= 0L) financeColors.positive else financeColors.negative
                         )
                         KeyValueRow(
-                            "Simulated 12M Balance",
+                            "New 12M Estimate",
                             IndianCurrencyFormatter.formatPaise(result.simulated12MonthBalancePaise),
                             if (result.simulated12MonthBalancePaise >= 0L) financeColors.positive else financeColors.negative,
                             boldValue = true
                         )
                         KeyValueRow(
-                            "Net Balance Impact (Delta)",
+                            "Difference",
                             (if (result.balanceDeltaPaise >= 0L) "+" else "") + IndianCurrencyFormatter.formatPaise(result.balanceDeltaPaise),
                             if (result.balanceDeltaPaise >= 0L) financeColors.positive else financeColors.negative,
                             boldValue = true
                         )
                         if (result.interestSavedByPrepaymentPaise > 0L) {
                             KeyValueRow(
-                                "Interest Saved (Prepayment)",
+                                "Interest Saved by Paying Early",
                                 IndianCurrencyFormatter.formatPaise(result.interestSavedByPrepaymentPaise),
                                 financeColors.positive,
                                 boldValue = true
@@ -533,14 +533,14 @@ private fun WhatIfTab(
                         }
                         if (result.newLoanEstimatedEmiPaise > 0L) {
                             KeyValueRow(
-                                "New Loan Est. EMI",
+                                "New Loan Monthly EMI",
                                 IndianCurrencyFormatter.formatPaise(result.newLoanEstimatedEmiPaise),
                                 financeColors.negative
                             )
                         }
                         if (result.projectedInvestmentCorpusPaise > 0L) {
                             KeyValueRow(
-                                "Projected SIP Corpus (10% p.a.)",
+                                "Est. Investment Value (10% / yr)",
                                 IndianCurrencyFormatter.formatPaise(result.projectedInvestmentCorpusPaise),
                                 financeColors.positive
                             )
@@ -548,19 +548,19 @@ private fun WhatIfTab(
                         if (result.simulatedExpectedReturnPaise > 0L || result.simulatedBorrowingCostPaise > 0L) {
                             ArthaHairlineDivider(insetStart = 0.dp)
                             KeyValueRow(
-                                "Capital Est. Return (${input.horizonMonths}m)",
+                                "Estimated Earnings (${input.horizonMonths}m)",
                                 IndianCurrencyFormatter.formatPaise(result.simulatedExpectedReturnPaise),
                                 financeColors.positive
                             )
                             if (result.simulatedBorrowingCostPaise > 0L) {
                                 KeyValueRow(
-                                    "Borrowing Cost (${input.horizonMonths}m)",
+                                    "Loan Cost (${input.horizonMonths}m)",
                                     IndianCurrencyFormatter.formatPaise(result.simulatedBorrowingCostPaise),
                                     financeColors.negative
                                 )
                             }
                             KeyValueRow(
-                                "Net Capital Arbitrage",
+                                "Profit After Loan Cost",
                                 IndianCurrencyFormatter.formatPaise(result.simulatedArbitrageNetPaise, showPlusSign = true),
                                 if (result.simulatedArbitrageNetPaise >= 0L) financeColors.positive else financeColors.negative,
                                 boldValue = true
@@ -568,7 +568,7 @@ private fun WhatIfTab(
                         }
                         if (result.simulatedReallocationDeltaPaise != 0L) {
                             KeyValueRow(
-                                "Reallocation Return Delta (${input.horizonMonths}m)",
+                                "Extra Earnings From Switching (${input.horizonMonths}m)",
                                 IndianCurrencyFormatter.formatPaise(result.simulatedReallocationDeltaPaise, showPlusSign = true),
                                 if (result.simulatedReallocationDeltaPaise >= 0L) financeColors.positive else financeColors.negative,
                                 boldValue = true
@@ -576,13 +576,13 @@ private fun WhatIfTab(
                         }
                         if (result.simulatedNetWorthDeltaPaise != 0L) {
                             KeyValueRow(
-                                "Projected Net Worth Delta",
+                                "Change in Total Wealth",
                                 (if (result.simulatedNetWorthDeltaPaise >= 0L) "+" else "") + IndianCurrencyFormatter.formatPaise(result.simulatedNetWorthDeltaPaise),
                                 if (result.simulatedNetWorthDeltaPaise >= 0L) financeColors.positive else financeColors.negative,
                                 boldValue = true
                             )
                         }
-                        KeyValueRow("Projected Debt-Free Date", result.allLoansFreeDateLabel, MaterialTheme.colorScheme.primary)
+                        KeyValueRow("Loan-Free Date", result.allLoansFreeDateLabel, MaterialTheme.colorScheme.primary)
                         if (result.goalImpactSummary.isNotBlank()) {
                             ArthaHairlineDivider(insetStart = 0.dp)
                             Text(result.goalImpactSummary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -592,7 +592,7 @@ private fun WhatIfTab(
             }
         }
 
-        item { ArthaSectionLabel(title = "Primary Levers") }
+        item { ArthaSectionLabel(title = "Quick Changes") }
         item {
             ArthaGroupedSurface {
                 Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -801,9 +801,9 @@ private fun WhatIfTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Capital Arbitrage & Reallocation", style = MaterialTheme.typography.titleSmall)
+                            Text("Compare Borrowing vs. Investing", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "Test deploying borrowed funds or shifting investment yield",
+                                "See if using loan money or moving an investment pays off",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )

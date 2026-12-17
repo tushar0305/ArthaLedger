@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -36,13 +37,15 @@ import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.CreditScore
 import androidx.compose.material.icons.rounded.Description
 import androidx.compose.material.icons.rounded.EventNote
+import androidx.compose.material.icons.rounded.ExpandLess
+import androidx.compose.material.icons.rounded.ExpandMore
 import androidx.compose.material.icons.rounded.Forum
 import androidx.compose.material.icons.rounded.HelpOutline
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Paid
 import androidx.compose.material.icons.rounded.People
-import androidx.compose.material.icons.rounded.Savings
+import androidx.compose.material.icons.rounded.Sms
 import androidx.compose.material.icons.rounded.Warning
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DatePickerDialog
@@ -75,7 +78,9 @@ import com.example.data.model.BriefingActionTarget
 import com.example.data.model.DateRangePreset
 import com.example.data.model.InsightSeverity
 import com.example.data.model.LedgerTxType
+import com.example.data.model.ObligationStatus
 import com.example.domain.engine.FinanceDateUtils
+import com.example.domain.engine.FinancialIntelligenceEngine
 import com.example.domain.engine.IndianCurrencyFormatter
 import com.example.ui.components.ArthaAnimatedCurrency
 import com.example.ui.components.ArthaGroupedSurface
@@ -96,17 +101,28 @@ import com.example.ui.theme.MoneyTitleMedium
 import com.example.ui.viewmodel.FinanceUiState
 
 enum class QuickActionType(val label: String, val icon: ImageVector) {
-    ADD_LENDING("Lend", Icons.AutoMirrored.Rounded.CallMade),
-    RECORD_REPAYMENT("Repay", Icons.AutoMirrored.Rounded.CallReceived),
-    ADD_LOAN("Loan", Icons.Rounded.CreditScore),
-    RECORD_EMI("Pay EMI", Icons.Rounded.Paid),
-    ALLOCATE_CAPITAL("Allocate", Icons.Rounded.AccountTree),
-    ADD_INCOME("Income", Icons.AutoMirrored.Rounded.TrendingUp),
     ADD_EXPENSE("Expense", Icons.AutoMirrored.Rounded.ReceiptLong),
-    ADD_BILL("Bill", Icons.Rounded.EventNote),
-    SCAN_DOC("Scan", Icons.Rounded.Description),
+    ADD_INCOME("Income", Icons.AutoMirrored.Rounded.TrendingUp),
+    ADD_LENDING("Lend", Icons.AutoMirrored.Rounded.CallMade),
+    RECORD_REPAYMENT("Got Paid", Icons.AutoMirrored.Rounded.CallReceived),
+    RECORD_EMI("Pay EMI", Icons.Rounded.Paid),
+    ADD_LOAN("Add Loan", Icons.Rounded.CreditScore),
+    ADD_BILL("Add Bill", Icons.Rounded.EventNote),
+    ALLOCATE_CAPITAL("Money Use", Icons.Rounded.AccountTree),
+    SCAN_DOC("Scan Bill", Icons.Rounded.Description),
     ADD_ACCOUNT("Account", Icons.Rounded.AccountBalance)
 }
+
+private data class UpcomingPreviewItem(
+    val id: String,
+    val title: String,
+    val subtitle: String,
+    val amountPaise: Long,
+    val isInflow: Boolean,
+    val dateMillis: Long,
+    val isOverdue: Boolean,
+    val target: BriefingActionTarget
+)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -127,6 +143,7 @@ fun OverviewScreen(
     val financeColors = LocalFinanceColors.current
     var showCustomRangePicker by remember { mutableStateOf(false) }
     var showHealthFormulaDialog by remember { mutableStateOf(false) }
+    var showWhereMoneyUsed by remember { mutableStateOf(false) }
 
     if (uiState.loading) {
         SkeletonDashboardLoader()
@@ -134,6 +151,77 @@ fun OverviewScreen(
     }
 
     val m = uiState.metrics
+    val cap = uiState.capitalFlowSummary
+
+    val upcomingItems = remember(
+        uiState.loanValuations,
+        uiState.obligations,
+        uiState.borrowerSummaries
+    ) {
+        val now = System.currentTimeMillis()
+        val horizonEnd = FinanceDateUtils.addDays(now, 30)
+        buildList {
+            uiState.loanValuations
+                .filter { it.principalOutstandingPaise > 0L && it.nextEmiDateMillis != null }
+                .forEach { lv ->
+                    val due = lv.nextEmiDateMillis ?: return@forEach
+                    if (due <= horizonEnd) {
+                        add(
+                            UpcomingPreviewItem(
+                                id = "loan_${lv.loan.id}",
+                                title = "${lv.loan.loanName} EMI",
+                                subtitle = "Loan · Due ${FinanceDateUtils.formatDayMonth(due)}",
+                                amountPaise = lv.currentEmiPaise,
+                                isInflow = false,
+                                dateMillis = due,
+                                isOverdue = lv.overdueCount > 0 || due < now - 86_400_000L,
+                                target = BriefingActionTarget.PLANNING
+                            )
+                        )
+                    }
+                }
+            uiState.obligations.forEach { ob ->
+                val effStatus = FinancialIntelligenceEngine.effectiveObligationStatus(ob, now)
+                if (effStatus == ObligationStatus.UPCOMING || effStatus == ObligationStatus.DUE_TODAY || effStatus == ObligationStatus.OVERDUE) {
+                    if (ob.dueDateMillis <= horizonEnd) {
+                        add(
+                            UpcomingPreviewItem(
+                                id = "ob_${ob.id}",
+                                title = ob.name,
+                                subtitle = if (effStatus == ObligationStatus.OVERDUE) "Overdue · ${FinanceDateUtils.formatDayMonth(ob.dueDateMillis)}"
+                                else "Bill · Due ${FinanceDateUtils.formatDayMonth(ob.dueDateMillis)}",
+                                amountPaise = ob.amountPaise,
+                                isInflow = false,
+                                dateMillis = ob.dueDateMillis,
+                                isOverdue = effStatus == ObligationStatus.OVERDUE,
+                                target = BriefingActionTarget.OBLIGATIONS
+                            )
+                        )
+                    }
+                }
+            }
+            uiState.borrowerSummaries
+                .filter { it.totalOutstandingPaise > 0L && it.nextExpectedDateMillis != null }
+                .forEach { b ->
+                    val expDate = b.nextExpectedDateMillis ?: return@forEach
+                    if (expDate <= horizonEnd) {
+                        add(
+                            UpcomingPreviewItem(
+                                id = "bor_${b.borrower.id}",
+                                title = "${b.borrower.name} repayment",
+                                subtitle = if (b.overdueAmountPaise > 0L) "Overdue · Expected ${FinanceDateUtils.formatDayMonth(expDate)}"
+                                else "Expected back ${FinanceDateUtils.formatDayMonth(expDate)}",
+                                amountPaise = b.totalOutstandingPaise,
+                                isInflow = true,
+                                dateMillis = expDate,
+                                isOverdue = b.overdueAmountPaise > 0L,
+                                target = BriefingActionTarget.LENDING
+                            )
+                        )
+                    }
+                }
+        }.sortedBy { it.dateMillis }.take(5)
+    }
 
     ArthaPageContainer {
         LazyColumn(
@@ -163,7 +251,7 @@ fun OverviewScreen(
                 )
             }
 
-            // 2. Calm Executive Net Worth Hero Card (solid deep emerald-obsidian, zero decorative noise)
+            // 2. Question 1: MY MONEY (Hero Card + Expandable "Where Your Money Is Being Used")
             item {
                 Surface(
                     shape = MaterialTheme.shapes.large,
@@ -182,13 +270,20 @@ fun OverviewScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = "NET WORTH",
-                                style = ArthaSectionKicker,
-                                color = financeColors.goldAccent
-                            )
+                            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                Text(
+                                    text = "MY MONEY",
+                                    style = ArthaSectionKicker,
+                                    color = financeColors.goldAccent
+                                )
+                                Text(
+                                    text = "What you own minus what you owe",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = financeColors.heroMuted
+                                )
+                            }
                             StatusPill(
-                                label = "Liquid ${IndianCurrencyFormatter.formatCompactPaise(m.totalLiquidityPaise)}",
+                                label = "${"%.1f".format(m.emergencyFundMonths)} mo buffer",
                                 textColor = financeColors.heroOnSurface,
                                 containerColor = financeColors.heroOnSurface.copy(alpha = 0.12f)
                             )
@@ -210,39 +305,97 @@ fun OverviewScreen(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             HeroMiniStat(
-                                label = "Assets",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalAssetsPaise),
+                                label = "Available",
+                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalLiquidityPaise),
                                 valueColor = financeColors.heroOnSurface
                             )
                             HeroMiniStat(
-                                label = "Receivables",
+                                label = "People owe you",
                                 value = IndianCurrencyFormatter.formatCompactPaise(m.totalReceivablePaise),
                                 valueColor = financeColors.goldAccent
                             )
                             HeroMiniStat(
-                                label = "Liabilities",
+                                label = "You owe",
                                 value = IndianCurrencyFormatter.formatCompactPaise(m.totalLiabilitiesPaise),
                                 valueColor = financeColors.heroNegative
                             )
+                        }
+
+                        // Collapsible plain-English breakdown of where money is currently placed
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable(role = Role.Button) { showWhereMoneyUsed = !showWhereMoneyUsed }
+                                .defaultMinSize(minHeight = 40.dp)
+                                .background(financeColors.heroOnSurface.copy(alpha = 0.08f))
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                                .testTag("overview_where_money_toggle"),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Where your money is being used",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = financeColors.heroOnSurface
+                            )
+                            Icon(
+                                imageVector = if (showWhereMoneyUsed) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
+                                contentDescription = if (showWhereMoneyUsed) "Hide money breakdown" else "Show money breakdown",
+                                tint = financeColors.heroOnSurface,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+
+                        AnimatedVisibility(visible = showWhereMoneyUsed) {
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                HeroDetailRow("Cash & Bank Accounts", IndianCurrencyFormatter.formatPaise(m.totalLiquidityPaise), financeColors.heroOnSurface)
+                                HeroDetailRow("Investments & Assets", IndianCurrencyFormatter.formatPaise(m.totalManualAssetsPaise), financeColors.heroOnSurface)
+                                HeroDetailRow("Money Lent to Others", IndianCurrencyFormatter.formatPaise(m.totalReceivablePaise), financeColors.goldAccent)
+                                if (cap.unallocatedLoanCapitalPaise > 0L) {
+                                    HeroDetailRow("Unassigned Loan Money", IndianCurrencyFormatter.formatPaise(cap.unallocatedLoanCapitalPaise), financeColors.heroNegative)
+                                }
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable(role = Role.Button, onClick = onNavigateToCapitalFlow)
+                                        .padding(vertical = 4.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "See full money flow & returns",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = financeColors.goldAccent
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = null,
+                                        tint = financeColors.goldAccent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // 3. Revolut / Apple Wallet Circular Quick Actions Strip
+            // 3. Everyday Quick Actions
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp)
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     QuickActionType.entries.forEach { action ->
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(6.dp),
                             modifier = Modifier
-                                .width(60.dp)
+                                .width(64.dp)
                                 .clip(MaterialTheme.shapes.small)
                                 .clickable(role = Role.Button) { onQuickAction(action) }
                                 .padding(vertical = 4.dp)
@@ -276,146 +429,274 @@ fun OverviewScreen(
                 }
             }
 
-            // 4. Calm Daily Financial Briefing
-            uiState.dailyBriefing?.let { briefing ->
+            // 4. Question 2: NEEDS ATTENTION (SMS Review + Daily Summary + Alerts)
+            val awaitingSmsCount = uiState.smsReviewMetrics.awaitingReviewCount
+            val briefing = uiState.dailyBriefing
+            if (awaitingSmsCount > 0 || briefing != null || uiState.proactiveAlerts.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ArthaSectionLabel(
-                            title = briefing.greeting,
-                            actionLabel = "Ask Artha",
+                            title = "Needs Attention",
+                            actionLabel = "Ask Assistant",
                             onAction = onOpenAiAssistant
                         )
                         ArthaGroupedSurface(
                             modifier = Modifier.testTag("daily_briefing_card")
                         ) {
-                            Column(
-                                modifier = Modifier.padding(16.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
+                            if (awaitingSmsCount > 0) {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth(),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) { onNavigateTarget(BriefingActionTarget.SMS_REVIEW) }
+                                        .defaultMinSize(minHeight = 56.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp)
+                                        .testTag("overview_sms_review_banner"),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(financeColors.warningContainer),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(Icons.Rounded.Sms, contentDescription = null, tint = financeColors.warning, modifier = Modifier.size(18.dp))
+                                    }
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = "$awaitingSmsCount bank SMS transaction${if (awaitingSmsCount == 1) "" else "s"} ready to confirm",
+                                            style = MaterialTheme.typography.titleSmall
+                                        )
+                                        Text(
+                                            text = "Tap to review & save automatically",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Rounded.ChevronRight,
+                                        contentDescription = "Review SMS transactions",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                                ArthaHairlineDivider(insetStart = 16.dp)
+                            }
+
+                            if (briefing != null) {
+                                Column(
+                                    modifier = Modifier.padding(16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = briefing.greeting,
+                                            style = MaterialTheme.typography.titleMedium,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        Surface(
+                                            onClick = onOpenAiAssistant,
+                                            shape = RoundedCornerShape(999.dp),
+                                            color = financeColors.surfaceSubtle,
+                                            border = BorderStroke(0.5.dp, financeColors.hairline),
+                                            modifier = Modifier.testTag("overview_ask_ai_chip")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Rounded.Forum,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(14.dp)
+                                                )
+                                                Text(
+                                                    text = "Ask",
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        }
+                                    }
+                                    Text(
+                                        text = briefing.headline,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+
+                                if (briefing.items.isNotEmpty()) {
+                                    ArthaHairlineDivider(insetStart = 16.dp)
+                                    briefing.items.take(3).forEachIndexed { idx, bItem ->
+                                        val dotColor = when (bItem.severity) {
+                                            InsightSeverity.ALERT -> financeColors.negative
+                                            InsightSeverity.WARNING -> financeColors.warning
+                                            InsightSeverity.POSITIVE -> financeColors.positive
+                                            InsightSeverity.INFO -> MaterialTheme.colorScheme.primary
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable(role = Role.Button) { onNavigateTarget(bItem.target) }
+                                                .defaultMinSize(minHeight = 56.dp)
+                                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(8.dp)
+                                                    .clip(CircleShape)
+                                                    .background(dotColor)
+                                            )
+                                            Column(
+                                                modifier = Modifier.weight(1f),
+                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                            ) {
+                                                Text(
+                                                    text = bItem.title,
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Text(
+                                                    text = bItem.detail,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    maxLines = 2,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Rounded.ChevronRight,
+                                                contentDescription = bItem.actionLabel,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        if (idx < briefing.items.take(3).lastIndex) {
+                                            ArthaHairlineDivider(insetStart = 36.dp)
+                                        }
+                                    }
+                                }
+
+                                ArthaHairlineDivider(insetStart = 0.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "Financial Briefing",
-                                        style = MaterialTheme.typography.titleMedium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        text = "Buffer ${"%.1f".format(m.emergencyFundMonths)} mo · Saving ${m.savingsRatePercent.toInt()}% of income",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         modifier = Modifier.weight(1f)
                                     )
-                                    Surface(
-                                        onClick = onOpenAiAssistant,
-                                        shape = RoundedCornerShape(999.dp),
-                                        color = financeColors.surfaceSubtle,
-                                        border = BorderStroke(0.5.dp, financeColors.hairline),
-                                        modifier = Modifier.testTag("overview_ask_ai_chip")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Forum,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Text(
-                                                text = "Ask",
-                                                style = MaterialTheme.typography.labelMedium,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
-                                }
-                                Text(
-                                    text = briefing.headline,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-
-                            if (briefing.items.isNotEmpty()) {
-                                ArthaHairlineDivider(insetStart = 16.dp)
-                                briefing.items.take(3).forEachIndexed { idx, bItem ->
-                                    val dotColor = when (bItem.severity) {
-                                        InsightSeverity.ALERT -> financeColors.negative
-                                        InsightSeverity.WARNING -> financeColors.warning
-                                        InsightSeverity.POSITIVE -> financeColors.positive
-                                        InsightSeverity.INFO -> MaterialTheme.colorScheme.primary
-                                    }
-                                    Row(
+                                    TextButton(
+                                        onClick = { showHealthFormulaDialog = true },
                                         modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clickable(role = Role.Button) { onNavigateTarget(bItem.target) }
-                                            .defaultMinSize(minHeight = 56.dp)
-                                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                            .defaultMinSize(minHeight = 48.dp)
+                                            .testTag("health_formulas_button")
                                     ) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(dotColor)
-                                        )
-                                        Column(
-                                            modifier = Modifier.weight(1f),
-                                            verticalArrangement = Arrangement.spacedBy(2.dp)
-                                        ) {
-                                            Text(
-                                                text = bItem.title,
-                                                style = MaterialTheme.typography.titleSmall,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            Text(
-                                                text = bItem.detail,
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                maxLines = 2,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                        Icon(
-                                            imageVector = Icons.Rounded.ChevronRight,
-                                            contentDescription = bItem.actionLabel,
-                                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                                            modifier = Modifier.size(18.dp)
-                                        )
-                                    }
-                                    if (idx < briefing.items.take(3).lastIndex) {
-                                        ArthaHairlineDivider(insetStart = 36.dp)
+                                        Icon(Icons.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("How it's calculated", style = MaterialTheme.typography.labelMedium)
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
 
-                            ArthaHairlineDivider(insetStart = 0.dp)
+            // 5. Question 3: UPCOMING (Next 30 Days — EMIs, Bills, Expected Repayments)
+            item {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ArthaSectionLabel(
+                        title = "Upcoming (Next 30 Days)",
+                        actionLabel = "All Bills",
+                        onAction = { onNavigateTarget(BriefingActionTarget.OBLIGATIONS) }
+                    )
+                    if (upcomingItems.isEmpty()) {
+                        ArthaGroupedSurface {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 16.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                    .padding(16.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(
-                                    text = "Runway ${"%.1f".format(m.emergencyFundMonths)} mo · Savings ${m.savingsRatePercent.toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                TextButton(
-                                    onClick = { showHealthFormulaDialog = true },
+                                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                    Text("Nothing urgent in the next 30 days", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Upcoming loan EMIs, recurring bills, and repayments appear here.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        ArthaGroupedSurface(modifier = Modifier.testTag("overview_upcoming_card")) {
+                            upcomingItems.forEachIndexed { idx, item ->
+                                val itemTint = when {
+                                    item.isOverdue -> financeColors.negative
+                                    item.isInflow -> financeColors.positive
+                                    else -> MaterialTheme.colorScheme.onSurface
+                                }
+                                Row(
                                     modifier = Modifier
-                                        .defaultMinSize(minHeight = 48.dp)
-                                        .testTag("health_formulas_button")
+                                        .fillMaxWidth()
+                                        .clickable(role = Role.Button) { onNavigateTarget(item.target) }
+                                        .defaultMinSize(minHeight = 56.dp)
+                                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    Icon(Icons.Rounded.HelpOutline, contentDescription = null, modifier = Modifier.size(15.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Formulas", style = MaterialTheme.typography.labelLarge)
+                                    Box(
+                                        modifier = Modifier
+                                            .size(8.dp)
+                                            .clip(CircleShape)
+                                            .background(if (item.isOverdue) financeColors.negative else if (item.isInflow) financeColors.positive else financeColors.warning)
+                                    )
+                                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Text(
+                                            text = item.title,
+                                            style = MaterialTheme.typography.titleSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = item.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = if (item.isOverdue) financeColors.negative else MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    Text(
+                                        text = IndianCurrencyFormatter.formatPaise(
+                                            paise = if (item.isInflow) item.amountPaise else -item.amountPaise,
+                                            showPlusSign = item.isInflow
+                                        ),
+                                        style = MoneyBodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = itemTint
+                                    )
+                                }
+                                if (idx < upcomingItems.lastIndex) {
+                                    ArthaHairlineDivider(insetStart = 36.dp)
                                 }
                             }
                         }
@@ -423,131 +704,89 @@ fun OverviewScreen(
                 }
             }
 
-            // 5. Financial Position KPI Grid
+            // 6. Question 4: FINANCIAL INSIGHTS (Income vs Spending + Loans & Lending Snapshot)
             item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     ArthaSectionLabel(
-                        title = "Financial Position",
+                        title = "Money Snapshot",
                         actionLabel = "Accounts",
                         onAction = onNavigateToAccounts
                     )
-                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MetricCard(
-                                label = "Available",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalLiquidityPaise),
-                                subtitle = "Cash & bank",
-                                icon = Icons.Rounded.AccountBalanceWallet,
-                                accentColor = financeColors.positive,
-                                onClick = onNavigateToAccounts,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MetricCard(
-                                label = "Receivable",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalReceivablePaise),
-                                subtitle = "Principal ${IndianCurrencyFormatter.formatCompactPaise(m.totalMoneyLentPrincipalPaise)}",
-                                icon = Icons.Rounded.People,
-                                accentColor = financeColors.goldAccent,
-                                onClick = onNavigateToLending,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MetricCard(
-                                label = "Loans",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalOutstandingLoansPaise),
-                                subtitle = "EMI ${IndianCurrencyFormatter.formatCompactPaise(m.totalMonthlyEmiPaise)}/mo",
-                                icon = Icons.Rounded.CreditScore,
-                                accentColor = financeColors.negative,
-                                onClick = onNavigateToLoans,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MetricCard(
-                                label = "Interest Earned",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.totalInterestEarnedPaise),
-                                subtitle = "Paid ${IndianCurrencyFormatter.formatCompactPaise(m.totalInterestPaidPaise)}",
-                                icon = Icons.Rounded.Savings,
-                                accentColor = MaterialTheme.colorScheme.tertiary,
-                                onClick = onNavigateToLending,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            MetricCard(
-                                label = "Period Income",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.periodIncomePaise),
-                                subtitle = "Yr ${IndianCurrencyFormatter.formatCompactPaise(m.yearlyIncomePaise)}",
-                                icon = Icons.AutoMirrored.Rounded.TrendingUp,
-                                accentColor = financeColors.positive,
-                                onClick = onNavigateToTransactions,
-                                modifier = Modifier.weight(1f)
-                            )
-                            MetricCard(
-                                label = "Period Expenses",
-                                value = IndianCurrencyFormatter.formatCompactPaise(m.periodExpensesPaise),
-                                subtitle = "Net ${IndianCurrencyFormatter.formatCompactPaise(m.monthlySavingsPaise)}",
-                                icon = Icons.AutoMirrored.Rounded.ReceiptLong,
-                                accentColor = financeColors.negative,
-                                onClick = onNavigateToTransactions,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricCard(
+                            label = "Money In",
+                            value = IndianCurrencyFormatter.formatCompactPaise(m.periodIncomePaise),
+                            subtitle = "Saved ${IndianCurrencyFormatter.formatCompactPaise(m.monthlySavingsPaise)}",
+                            icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                            accentColor = financeColors.positive,
+                            onClick = onNavigateToTransactions,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            label = "Money Spent",
+                            value = IndianCurrencyFormatter.formatCompactPaise(m.periodExpensesPaise),
+                            subtitle = "Year ${IndianCurrencyFormatter.formatCompactPaise(m.yearlyExpensesPaise)}",
+                            icon = Icons.AutoMirrored.Rounded.ReceiptLong,
+                            accentColor = financeColors.negative,
+                            onClick = onNavigateToTransactions,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        MetricCard(
+                            label = "Money Lent",
+                            value = IndianCurrencyFormatter.formatCompactPaise(m.totalReceivablePaise),
+                            subtitle = "${m.activeBorrowersCount} active · Overdue ${IndianCurrencyFormatter.formatCompactPaise(m.overdueReceivablesPaise)}",
+                            icon = Icons.Rounded.People,
+                            accentColor = financeColors.goldAccent,
+                            onClick = onNavigateToLending,
+                            modifier = Modifier.weight(1f)
+                        )
+                        MetricCard(
+                            label = "Your Loans",
+                            value = IndianCurrencyFormatter.formatCompactPaise(m.totalOutstandingLoansPaise),
+                            subtitle = "${m.activeLoansCount} active · EMI ${IndianCurrencyFormatter.formatCompactPaise(m.totalMonthlyEmiPaise)}/mo",
+                            icon = Icons.Rounded.CreditScore,
+                            accentColor = financeColors.negative,
+                            onClick = onNavigateToLoans,
+                            modifier = Modifier.weight(1f)
+                        )
                     }
                 }
             }
 
-            // 5b. Capital Structure & Borrowed-vs-Returns Arbitrage
+            // Simple Future Estimate & Smart Observations
             item {
-                val cap = uiState.capitalFlowSummary
+                val monthlySurplus = m.expectedMonthlyInflowPaise - m.expectedMonthlyOutflowPaise
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ArthaSectionLabel(
-                        title = "Capital Flow & Arbitrage",
-                        actionLabel = "Trace",
-                        onAction = onNavigateToCapitalFlow
+                        title = "Monthly Balance Trend",
+                        actionLabel = "Future Estimate",
+                        onAction = onNavigateToPlanning
                     )
                     ArthaGroupedSurface(
                         modifier = Modifier
-                            .clickable(role = Role.Button, onClick = onNavigateToCapitalFlow)
+                            .clickable(role = Role.Button, onClick = onNavigateToPlanning)
                             .testTag("overview_capital_flow_card")
                     ) {
                         Column(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            KeyValueRow("Expected Money In / Month", IndianCurrencyFormatter.formatPaise(m.expectedMonthlyInflowPaise), valueColor = financeColors.positive)
+                            KeyValueRow("Expected Bills & EMIs / Month", IndianCurrencyFormatter.formatPaise(m.expectedMonthlyOutflowPaise), valueColor = financeColors.negative)
                             KeyValueRow(
-                                label = "Own Net Capital",
-                                value = IndianCurrencyFormatter.formatPaise(cap.ownCapitalPaise),
-                                valueColor = if (cap.ownCapitalPaise >= 0L) financeColors.positive else financeColors.negative,
+                                label = if (monthlySurplus >= 0L) "Estimated Leftover / Month" else "Estimated Shortfall / Month",
+                                value = IndianCurrencyFormatter.formatPaise(monthlySurplus, showPlusSign = true),
+                                valueColor = if (monthlySurplus >= 0L) financeColors.positive else financeColors.negative,
                                 boldValue = true
                             )
-                            KeyValueRow(
-                                label = "Borrowed Capital Outstanding",
-                                value = IndianCurrencyFormatter.formatPaise(cap.borrowedCapitalOutstandingPaise),
-                                valueColor = if (cap.borrowedCapitalOutstandingPaise > 0L) financeColors.negative else MaterialTheme.colorScheme.onSurface
-                            )
-                            KeyValueRow(
-                                label = "Invested & Deployed Capital",
-                                value = IndianCurrencyFormatter.formatPaise(cap.investedCapitalPaise),
-                                valueColor = financeColors.goldAccent
-                            )
-                            val totalReturns = cap.totalRealizedReturnPaise + cap.totalAccruedReturnPaise + cap.totalUnrealizedReturnPaise
-                            if (cap.allocatedLoanCapitalPaise > 0L || cap.totalBorrowingCostToDatePaise > 0L) {
-                                ArthaHairlineDivider(insetStart = 0.dp)
+                            val threeMonthEnd = uiState.cashFlowForecast.getOrNull(2)?.projectedClosingBalancePaise
+                            if (threeMonthEnd != null) {
                                 KeyValueRow(
-                                    label = "Total Returns vs. Borrow Cost",
-                                    value = "${IndianCurrencyFormatter.formatCompactPaise(totalReturns)} / ${IndianCurrencyFormatter.formatCompactPaise(cap.totalBorrowingCostToDatePaise)}"
-                                )
-                                KeyValueRow(
-                                    label = "Net Arbitrage Profit / Loss",
-                                    value = IndianCurrencyFormatter.formatPaise(cap.netTotalBenefitPaise, showPlusSign = true),
-                                    valueColor = if (cap.netTotalBenefitPaise >= 0L) financeColors.positive else financeColors.negative,
-                                    boldValue = true
-                                )
-                            } else {
-                                Text(
-                                    text = "Track where loan proceeds, savings, and repayments are deployed across investments, business, or lending.",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    label = "Estimated Balance in 3 Months",
+                                    value = IndianCurrencyFormatter.formatPaise(threeMonthEnd),
+                                    valueColor = if (threeMonthEnd >= 0L) financeColors.positive else financeColors.negative
                                 )
                             }
                         }
@@ -555,81 +794,12 @@ fun OverviewScreen(
                 }
             }
 
-            // 6. Lending Summary Grouped Surface
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArthaSectionLabel(
-                        title = "Lending Book",
-                        actionLabel = "Ledger",
-                        onAction = onNavigateToLending
-                    )
-                    ArthaGroupedSurface(
-                        modifier = Modifier.clickable(role = Role.Button, onClick = onNavigateToLending)
-                    ) {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            KeyValueRow("Active Borrowers", "${m.activeBorrowersCount}", boldValue = true)
-                            KeyValueRow("Principal Lent", IndianCurrencyFormatter.formatPaise(m.totalMoneyLentPrincipalPaise))
-                            KeyValueRow("Accrued Interest", IndianCurrencyFormatter.formatPaise(m.totalOutstandingInterestReceivablePaise), valueColor = financeColors.goldAccent)
-                            KeyValueRow("Upcoming (30d)", IndianCurrencyFormatter.formatPaise(m.upcomingReceivables30dPaise), valueColor = financeColors.positive)
-                            KeyValueRow(
-                                label = "Overdue Receivables",
-                                value = IndianCurrencyFormatter.formatPaise(m.overdueReceivablesPaise),
-                                valueColor = if (m.overdueReceivablesPaise > 0L) financeColors.negative else financeColors.positive,
-                                boldValue = m.overdueReceivablesPaise > 0L
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 7. Loan & Monthly Cash Flow Grouped Surface
-            item {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArthaSectionLabel(
-                        title = "Loans & Monthly Cash Flow",
-                        actionLabel = "Forecast",
-                        onAction = onNavigateToPlanning
-                    )
-                    ArthaGroupedSurface {
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            KeyValueRow("Active Loans", "${m.activeLoansCount}", boldValue = true)
-                            KeyValueRow("Monthly EMIs", IndianCurrencyFormatter.formatPaise(m.totalMonthlyEmiPaise), valueColor = financeColors.negative)
-                            KeyValueRow("Est. Remaining Interest", IndianCurrencyFormatter.formatPaise(m.totalRemainingLoanInterestPaise))
-                            val nextEmi = uiState.loanValuations.mapNotNull { it.nextEmiDateMillis }.minOrNull()
-                            KeyValueRow("Next EMI Date", if (nextEmi != null) FinanceDateUtils.formatDate(nextEmi) else "None scheduled")
-                        }
-                        ArthaHairlineDivider(insetStart = 16.dp)
-                        Column(
-                            modifier = Modifier.padding(16.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            KeyValueRow("Expected Monthly Inflow", IndianCurrencyFormatter.formatPaise(m.expectedMonthlyInflowPaise), valueColor = financeColors.positive)
-                            KeyValueRow("Expected Monthly Outflow", IndianCurrencyFormatter.formatPaise(m.expectedMonthlyOutflowPaise), valueColor = financeColors.negative)
-                            val monthlySurplus = m.expectedMonthlyInflowPaise - m.expectedMonthlyOutflowPaise
-                            KeyValueRow(
-                                label = if (monthlySurplus >= 0L) "Projected Monthly Surplus" else "Projected Monthly Deficit",
-                                value = IndianCurrencyFormatter.formatPaise(monthlySurplus, showPlusSign = true),
-                                valueColor = if (monthlySurplus >= 0L) financeColors.positive else financeColors.negative,
-                                boldValue = true
-                            )
-                        }
-                    }
-                }
-            }
-
-            // 8. Grouped Smart Signals (single calm container instead of separate colored boxes)
             if (uiState.insights.isNotEmpty()) {
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        ArthaSectionLabel(title = "Signals & Observations")
+                        ArthaSectionLabel(title = "Financial Insights")
                         ArthaGroupedSurface {
-                            uiState.insights.forEachIndexed { idx, insight ->
+                            uiState.insights.take(3).forEachIndexed { idx, insight ->
                                 val (tint, bg, icon) = when (insight.severity) {
                                     InsightSeverity.ALERT -> Triple(financeColors.negative, financeColors.negativeContainer, Icons.Rounded.Warning)
                                     InsightSeverity.WARNING -> Triple(financeColors.warning, financeColors.warningContainer, Icons.Rounded.Warning)
@@ -655,14 +825,9 @@ fun OverviewScreen(
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                                         Text(insight.title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurface)
                                         Text(insight.message, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                        Text(
-                                            text = "Basis: ${insight.assumption}",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f)
-                                        )
                                     }
                                 }
-                                if (idx < uiState.insights.lastIndex) {
+                                if (idx < uiState.insights.take(3).lastIndex) {
                                     ArthaHairlineDivider(insetStart = 60.dp)
                                 }
                             }
@@ -671,7 +836,7 @@ fun OverviewScreen(
                 }
             }
 
-            // 9. Grouped Recent Activity (Apple Wallet style inset ledger)
+            // 7. Question 5: RECENT ACTIVITY
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ArthaSectionLabel(
@@ -682,13 +847,13 @@ fun OverviewScreen(
                     if (uiState.ledger.isEmpty()) {
                         EmptyFinanceState(
                             icon = Icons.Rounded.Add,
-                            title = "Your ledger is ready",
-                            description = "Add a bank or cash balance, record a lending agreement, or add an active loan to get started.",
-                            actionLabel = "Add Bank / Cash",
+                            title = "No transactions yet",
+                            description = "Add a bank or cash balance, log an expense, or record money lent to start.",
+                            actionLabel = "Add Account",
                             onAction = { onQuickAction(QuickActionType.ADD_ACCOUNT) }
                         )
                     } else {
-                        val recent = uiState.ledger.take(6)
+                        val recent = uiState.ledger.take(5)
                         ArthaGroupedSurface {
                             recent.forEachIndexed { idx, tx ->
                                 val type = LedgerTxType.fromRaw(tx.txType)
@@ -701,6 +866,9 @@ fun OverviewScreen(
                                     type == LedgerTxType.ACCOUNT_TRANSFER -> Icons.AutoMirrored.Rounded.CompareArrows
                                     type.isInflow -> Icons.AutoMirrored.Rounded.CallReceived
                                     else -> Icons.AutoMirrored.Rounded.CallMade
+                                }
+                                val accountName = tx.accountId?.let { id ->
+                                    uiState.accounts.firstOrNull { it.id == id }?.name
                                 }
                                 Row(
                                     modifier = Modifier
@@ -722,14 +890,18 @@ fun OverviewScreen(
                                     }
                                     Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                                         Text(
-                                            text = tx.relatedEntityName?.takeIf { it.isNotBlank() }?.let { "${type.label} · $it" } ?: tx.category,
+                                            text = tx.relatedEntityName?.takeIf { it.isNotBlank() }?.let { "${tx.category} · $it" } ?: tx.category,
                                             style = MaterialTheme.typography.titleSmall,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
                                         Text(
-                                            text = "${FinanceDateUtils.formatDate(tx.dateMillis)} · ${tx.paymentMethod}",
+                                            text = buildString {
+                                                append(FinanceDateUtils.formatDate(tx.dateMillis))
+                                                if (!accountName.isNullOrBlank()) append(" · $accountName")
+                                                else append(" · ${tx.paymentMethod}")
+                                            },
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             maxLines = 1,
@@ -788,7 +960,7 @@ fun OverviewScreen(
             onDismissRequest = { showHealthFormulaDialog = false },
             shape = MaterialTheme.shapes.large,
             containerColor = MaterialTheme.colorScheme.surface,
-            title = { Text("Financial Health Formulas", style = MaterialTheme.typography.titleLarge) },
+            title = { Text("How These Numbers Are Calculated", style = MaterialTheme.typography.titleLarge) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
@@ -836,6 +1008,32 @@ private fun HeroMiniStat(
         Text(
             text = value,
             style = MoneyTitleMedium,
+            color = valueColor
+        )
+    }
+}
+
+@Composable
+private fun HeroDetailRow(
+    label: String,
+    value: String,
+    valueColor: Color
+) {
+    val financeColors = LocalFinanceColors.current
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = financeColors.heroMuted
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.labelMedium,
+            fontWeight = FontWeight.SemiBold,
             color = valueColor
         )
     }

@@ -13,6 +13,8 @@ import com.example.data.model.AiChatMessage
 import com.example.data.model.AuditLogEntry
 import com.example.data.model.BorrowerProfile
 import com.example.data.model.BorrowerSummary
+import com.example.data.model.BriefingActionTarget
+import com.example.data.model.BriefingItem
 import com.example.data.model.CalendarEventItem
 import com.example.data.model.CapitalAllocation
 import com.example.data.model.CapitalDestinationType
@@ -22,6 +24,7 @@ import com.example.data.model.CapitalReturnEventType
 import com.example.data.model.CapitalReturnMethod
 import com.example.data.model.CapitalSourceType
 import com.example.data.model.CashFlowMonthProjection
+import com.example.data.model.CategoryGroupType
 import com.example.data.model.CategoryRule
 import com.example.data.model.DailyBriefing
 import com.example.data.model.DashboardMetrics
@@ -33,6 +36,7 @@ import com.example.data.model.DocumentReviewStatus
 import com.example.data.model.DocumentType
 import com.example.data.model.EmiPaymentRecord
 import com.example.data.model.EmiPaymentType
+import com.example.data.model.FinanceCategory
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialDocument
 import com.example.data.model.FinancialGoal
@@ -42,6 +46,7 @@ import com.example.data.model.FinancialReminder
 import com.example.data.model.GlobalSearchResults
 import com.example.data.model.GoalFeasibilityAssessment
 import com.example.data.model.HealthMetricExplanation
+import com.example.data.model.InsightSeverity
 import com.example.data.model.LedgerTransaction
 import com.example.data.model.LendingRecord
 import com.example.data.model.LendingPortfolioIntelligence
@@ -54,11 +59,19 @@ import com.example.data.model.ObligationStatus
 import com.example.data.model.ProactiveAlert
 import com.example.data.model.RepaymentRecord
 import com.example.data.model.ScenarioHorizonSummary
+import com.example.data.model.SmsDetectedKind
+import com.example.data.model.SmsRecordingMode
+import com.example.data.model.SmsReviewMetrics
+import com.example.data.model.SmsReviewStatus
+import com.example.data.model.SmsTransactionCandidate
 import com.example.data.model.SpendingIntelligence
+import com.example.data.model.SuggestedCategoryRule
 import com.example.data.model.UnifiedActivityEvent
 import com.example.data.model.UserProfile
 import com.example.data.model.WhatIfScenarioInput
 import com.example.data.model.WhatIfScenarioResult
+import com.example.data.sms.RawSmsMessage
+import com.example.data.sms.SmsInboxReader
 import com.example.domain.engine.CapitalFlowEngine
 import com.example.domain.engine.FinanceDateUtils
 import com.example.domain.engine.FinancialAnalyticsEngine
@@ -66,8 +79,11 @@ import com.example.domain.engine.FinancialIntelligenceEngine
 import com.example.domain.engine.IndianCurrencyFormatter
 import com.example.domain.engine.LendingInterestEngine
 import com.example.domain.engine.LoanEmiEngine
+import com.example.domain.engine.SmsTransactionEngine
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -137,7 +153,12 @@ data class FinanceUiState(
     val healthExplanations: List<HealthMetricExplanation> = emptyList(),
     val capitalAllocations: List<CapitalAllocation> = emptyList(),
     val capitalReturns: List<CapitalReturnEvent> = emptyList(),
-    val capitalFlowSummary: CapitalFlowDashboardSummary = CapitalFlowDashboardSummary()
+    val capitalFlowSummary: CapitalFlowDashboardSummary = CapitalFlowDashboardSummary(),
+    val userCategories: List<FinanceCategory> = emptyList(),
+    val effectiveCategories: List<FinanceCategory> = emptyList(),
+    val smsCandidates: List<SmsTransactionCandidate> = emptyList(),
+    val smsReviewMetrics: SmsReviewMetrics = SmsReviewMetrics(),
+    val isSmsScanning: Boolean = false
 )
 
 class FinanceViewModel(
@@ -176,6 +197,8 @@ class FinanceViewModel(
 
     private val _semanticSearchNote = MutableStateFlow<String?>(null)
     val semanticSearchNote: StateFlow<String?> = _semanticSearchNote.asStateFlow()
+
+    private val _isSmsScanning = MutableStateFlow(false)
 
     private fun <T> Flow<T>.safeStream(defaultValue: T, label: String): Flow<T> =
         this.catch { error ->
@@ -267,16 +290,22 @@ class FinanceViewModel(
         ControlStateBundle(range, months, whatIf, query, err)
     }
 
-    private data class CapitalDataBundle(
+    private data class ExtendedDataBundle(
         val allocations: List<CapitalAllocation>,
-        val returnEvents: List<CapitalReturnEvent>
+        val returnEvents: List<CapitalReturnEvent>,
+        val userCategories: List<FinanceCategory>,
+        val smsCandidates: List<SmsTransactionCandidate>,
+        val isSmsScanning: Boolean
     )
 
-    private val capitalBundleFlow = combine(
+    private val extendedBundleFlow = combine(
         repository.observeCapitalAllocations(currentUserId).safeStream(emptyList(), "capitalAllocations"),
-        repository.observeCapitalReturns(currentUserId).safeStream(emptyList(), "capitalReturns")
-    ) { allocations, returnEvents ->
-        CapitalDataBundle(allocations, returnEvents)
+        repository.observeCapitalReturns(currentUserId).safeStream(emptyList(), "capitalReturns"),
+        repository.observeCategories(currentUserId).safeStream(emptyList(), "categories"),
+        repository.observeSmsCandidates(currentUserId).safeStream(emptyList(), "smsCandidates"),
+        _isSmsScanning
+    ) { allocations, returnEvents, categories, smsCandidates, scanning ->
+        ExtendedDataBundle(allocations, returnEvents, categories, smsCandidates, scanning)
     }
 
     val uiState: StateFlow<FinanceUiState> = combine(
@@ -284,8 +313,8 @@ class FinanceViewModel(
         secondaryBundleFlow,
         controlBundleFlow,
         intelligenceBundleFlow,
-        capitalBundleFlow
-    ) { core, secondary, ctrl, intel, capital ->
+        extendedBundleFlow
+    ) { core, secondary, ctrl, intel, ext ->
         val now = System.currentTimeMillis()
         val borrowerSummaries = LendingInterestEngine.summarizeBorrowers(
             borrowers = core.borrowers,
@@ -345,10 +374,13 @@ class FinanceViewModel(
             accounts = core.accounts,
             loanValuations = loanValuations,
             lendingValuations = lendingValuations,
-            allocations = capital.allocations,
-            returnEvents = capital.returnEvents,
+            allocations = ext.allocations,
+            returnEvents = ext.returnEvents,
             asOfMillis = now
         )
+
+        val effectiveCategories = SmsTransactionEngine.mergeCategories(ext.userCategories, currentUserId)
+        val smsReviewMetrics = SmsTransactionEngine.computeReviewMetrics(ext.smsCandidates, intel.categoryRules)
 
         val insights = FinancialAnalyticsEngine.generateSmartInsights(
             metrics = metrics,
@@ -401,7 +433,7 @@ class FinanceViewModel(
         )
 
         val lowBalanceThreshold = core.profile?.lowBalanceAlertPaise ?: 1_000_000L
-        val dailyBriefing = FinancialIntelligenceEngine.buildDailyBriefing(
+        val baseDailyBriefing = FinancialIntelligenceEngine.buildDailyBriefing(
             userDisplayName = core.profile?.displayName,
             metrics = metrics,
             borrowers = borrowerSummaries,
@@ -411,8 +443,25 @@ class FinanceViewModel(
             lowBalanceThresholdPaise = lowBalanceThreshold,
             nowMillis = now
         )
+        val dailyBriefing = if (smsReviewMetrics.awaitingReviewCount > 0) {
+            val smsBriefItem = BriefingItem(
+                id = "sms_pending_review",
+                title = "${smsReviewMetrics.awaitingReviewCount} SMS transaction(s) awaiting review",
+                detail = if (smsReviewMetrics.unrecognizedAccountCount > 0) {
+                    "${smsReviewMetrics.unrecognizedAccountCount} need account confirmation before posting to your ledger."
+                } else {
+                    "Approve or edit categories in the Review Center to keep your ledger up to date."
+                },
+                severity = InsightSeverity.INFO,
+                target = BriefingActionTarget.SMS_REVIEW,
+                actionLabel = "Review SMS"
+            )
+            baseDailyBriefing.copy(items = listOf(smsBriefItem) + baseDailyBriefing.items)
+        } else {
+            baseDailyBriefing
+        }
 
-        val proactiveAlerts = FinancialIntelligenceEngine.generateProactiveAlerts(
+        val baseProactiveAlerts = FinancialIntelligenceEngine.generateProactiveAlerts(
             metrics = metrics,
             borrowers = borrowerSummaries,
             loans = loanValuations,
@@ -421,6 +470,20 @@ class FinanceViewModel(
             lowBalanceThresholdPaise = lowBalanceThreshold,
             nowMillis = now
         )
+        val proactiveAlerts = if (smsReviewMetrics.awaitingReviewCount > 0) {
+            listOf(
+                ProactiveAlert(
+                    id = "alert_sms_review",
+                    title = "${smsReviewMetrics.awaitingReviewCount} Detected SMS Transaction(s)",
+                    message = "Review, confirm accounts, or refine categories before posting to your balances.",
+                    severity = InsightSeverity.INFO,
+                    target = BriefingActionTarget.SMS_REVIEW,
+                    actionLabel = "Open Review Center"
+                )
+            ) + baseProactiveAlerts
+        } else {
+            baseProactiveAlerts
+        }
 
         val healthExplanations = FinancialIntelligenceEngine.buildHealthMetricExplanations(metrics)
 
@@ -475,9 +538,14 @@ class FinanceViewModel(
             goalFeasibility = goalFeasibility,
             proactiveAlerts = proactiveAlerts,
             healthExplanations = healthExplanations,
-            capitalAllocations = capital.allocations,
-            capitalReturns = capital.returnEvents,
-            capitalFlowSummary = capitalFlowSummary
+            capitalAllocations = ext.allocations,
+            capitalReturns = ext.returnEvents,
+            capitalFlowSummary = capitalFlowSummary,
+            userCategories = ext.userCategories,
+            effectiveCategories = effectiveCategories,
+            smsCandidates = ext.smsCandidates,
+            smsReviewMetrics = smsReviewMetrics,
+            isSmsScanning = ext.isSmsScanning
         )
     }.stateIn(
         scope = viewModelScope,
@@ -647,6 +715,8 @@ class FinanceViewModel(
         lendingDateMillis: Long,
         paymentMethod: String,
         sourceAccountId: String?,
+        fundedFromLoanId: String? = null,
+        fundedFromLoanName: String? = null,
         interestApplicable: Boolean,
         interestRateBps: Long,
         ratePeriod: String,
@@ -661,16 +731,43 @@ class FinanceViewModel(
     ) {
         viewModelScope.launch {
             repository.addLendingRecord(
-                existingBorrowerId, borrowerName, borrowerPhone, principalPaise,
-                lendingDateMillis, paymentMethod, sourceAccountId, interestApplicable,
-                interestRateBps, ratePeriod, interestType, fixedInterestPaise,
-                compoundingFrequency, repaymentType, expectedRepaymentDateMillis,
-                repaymentFrequency, notes, attachmentUri
+                existingBorrowerId = existingBorrowerId,
+                borrowerName = borrowerName,
+                borrowerPhone = borrowerPhone,
+                principalPaise = principalPaise,
+                lendingDateMillis = lendingDateMillis,
+                paymentMethod = paymentMethod,
+                sourceAccountId = sourceAccountId,
+                interestApplicable = interestApplicable,
+                interestRateBps = interestRateBps,
+                ratePeriod = ratePeriod,
+                interestType = interestType,
+                fixedInterestPaise = fixedInterestPaise,
+                compoundingFrequency = compoundingFrequency,
+                repaymentType = repaymentType,
+                expectedRepaymentDateMillis = expectedRepaymentDateMillis,
+                repaymentFrequency = repaymentFrequency,
+                notes = notes,
+                attachmentUri = attachmentUri,
+                fundedFromLoanId = fundedFromLoanId,
+                fundedFromLoanName = fundedFromLoanName
             ).onSuccess {
-                _snackbarMessage.value = "Lending record saved"
+                _snackbarMessage.value = if (!fundedFromLoanName.isNullOrBlank()) {
+                    "Lending saved & linked to $fundedFromLoanName"
+                } else {
+                    "Lending record saved"
+                }
             }.onFailure {
                 _snackbarMessage.value = it.localizedMessage ?: "Failed to save lending record"
             }
+        }
+    }
+
+    fun linkTransactionAsRefund(refundTx: LedgerTransaction, originalExpense: LedgerTransaction) {
+        viewModelScope.launch {
+            repository.linkTransactionAsRefund(refundTx, originalExpense)
+                .onSuccess { _snackbarMessage.value = "Linked refund to earlier purchase" }
+                .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Could not link refund" }
         }
     }
 
@@ -1065,7 +1162,9 @@ class FinanceViewModel(
             spending = snapshotState.spendingIntelligence,
             lendingIntel = snapshotState.lendingIntelligence,
             scenarioForecasts = snapshotState.scenarioForecasts,
-            capitalFlow = snapshotState.capitalFlowSummary
+            capitalFlow = snapshotState.capitalFlowSummary,
+            detectedRecurring = snapshotState.detectedRecurring,
+            ledger = snapshotState.ledger
         )
 
         viewModelScope.launch {
@@ -1392,6 +1491,432 @@ class FinanceViewModel(
                 .onSuccess { _snackbarMessage.value = "Capital allocation removed" }
                 .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Delete failed" }
         }
+    }
+
+    // ---- SMS Auto-Tracking & Flexible Category Management ----
+
+    fun updateSmsPreferences(
+        monitoringEnabled: Boolean? = null,
+        recordingMode: SmsRecordingMode? = null,
+        preserveEvidence: Boolean? = null
+    ) {
+        viewModelScope.launch {
+            repository.updateUserSettings(
+                smsMonitoringEnabled = monitoringEnabled,
+                smsRecordingMode = recordingMode?.name,
+                smsPreserveEvidence = preserveEvidence
+            ).onSuccess {
+                _snackbarMessage.value = when {
+                    recordingMode != null -> "SMS mode set to ${recordingMode.label}"
+                    monitoringEnabled == true -> "SMS auto-tracking enabled"
+                    monitoringEnabled == false -> "SMS auto-tracking paused"
+                    else -> "SMS preferences updated"
+                }
+            }.onFailure {
+                _snackbarMessage.value = it.localizedMessage ?: "Failed to update SMS preferences"
+            }
+        }
+    }
+
+    fun scanSmsInbox(context: Context, lookbackDays: Int = 30) {
+        if (_isSmsScanning.value) return
+        if (!SmsInboxReader.hasReadSmsPermission(context)) {
+            _snackbarMessage.value = "SMS read permission is required to scan your inbox. You can also paste an SMS manually."
+            return
+        }
+        val appContext = context.applicationContext
+        viewModelScope.launch {
+            _isSmsScanning.value = true
+            try {
+                val now = System.currentTimeMillis()
+                val sinceMillis = now - lookbackDays.coerceIn(1, 365).toLong() * 86_400_000L
+                val readResult = withContext(Dispatchers.IO) {
+                    SmsInboxReader.readRecentFinancialSms(appContext, sinceMillis = sinceMillis)
+                }
+                readResult.onSuccess { messages ->
+                    if (messages.isEmpty()) {
+                        repository.updateUserSettings(smsLastScanMillis = now)
+                        _snackbarMessage.value = "No new financial SMS alerts found in the last $lookbackDays days"
+                    } else {
+                        processRawSmsMessagesInternal(messages, updateScanTimestamp = true, showSummaryToast = true)
+                    }
+                }.onFailure { err ->
+                    _snackbarMessage.value = err.localizedMessage ?: "Unable to read SMS inbox"
+                }
+            } finally {
+                _isSmsScanning.value = false
+            }
+        }
+    }
+
+    fun processIncomingSms(message: RawSmsMessage) {
+        val profile = uiState.value.userProfile
+        if (profile?.smsMonitoringEnabled != true) return
+        viewModelScope.launch {
+            processRawSmsMessagesInternal(listOf(message), updateScanTimestamp = true, showSummaryToast = true)
+        }
+    }
+
+    fun analyzePastedSms(sender: String, body: String) {
+        val cleanBody = body.trim()
+        if (cleanBody.length < 15) {
+            _snackbarMessage.value = "Please paste a complete bank or UPI SMS message"
+            return
+        }
+        if (SmsTransactionEngine.isOtpOrNoise(sender, cleanBody)) {
+            _snackbarMessage.value = "Ignored: OTPs, PINs, promotions, and non-transaction messages are filtered out"
+            return
+        }
+        viewModelScope.launch {
+            _isSmsScanning.value = true
+            try {
+                val raw = RawSmsMessage(
+                    id = "paste_${System.currentTimeMillis()}",
+                    sender = sender.trim().ifBlank { "BANK-SMS" },
+                    body = cleanBody,
+                    timestampMillis = System.currentTimeMillis()
+                )
+                processRawSmsMessagesInternal(listOf(raw), updateScanTimestamp = false, showSummaryToast = true)
+            } finally {
+                _isSmsScanning.value = false
+            }
+        }
+    }
+
+    private suspend fun processRawSmsMessagesInternal(
+        messages: List<RawSmsMessage>,
+        updateScanTimestamp: Boolean,
+        showSummaryToast: Boolean
+    ) {
+        val snapshot = uiState.value
+        val profile = snapshot.userProfile
+        val mode = SmsRecordingMode.fromRaw(profile?.smsRecordingMode ?: SmsRecordingMode.REVIEW.name)
+        val preserveEvidence = profile?.smsPreserveEvidence == true
+        val aiEnabled = profile?.aiAssistantEnabled == true
+        val activeCategories = snapshot.effectiveCategories.filter { !it.archived }
+        val activeCategoryNamesByGroup = activeCategories.groupBy { it.groupType }
+            .mapValues { (_, list) -> list.map { it.name } }
+
+        val mutableCandidates = snapshot.smsCandidates.toMutableList()
+        var addedReviewCount = 0
+        var autoRecordedCount = 0
+        var duplicateCount = 0
+        var aiCallsRemaining = 8 // Cap optional AI enrichment per batch for responsiveness
+
+        for (raw in messages) {
+            var draft = SmsTransactionEngine.parseSms(
+                sender = raw.sender,
+                body = raw.body,
+                receivedAtMillis = raw.timestampMillis,
+                categories = activeCategories,
+                rules = snapshot.categoryRules,
+                accounts = snapshot.accounts
+            ) ?: continue
+
+            val matchedAccount = SmsTransactionEngine.matchAccount(
+                maskedDigits = draft.maskedAccountDigits,
+                bankName = draft.bankName,
+                accounts = snapshot.accounts
+            )
+
+            // Skip exact already-ingested fingerprint silently during inbox re-scans
+            if (mutableCandidates.any { it.messageFingerprint == draft.messageFingerprint }) {
+                continue
+            }
+
+            val duplicate = SmsTransactionEngine.detectDuplicate(
+                draft = draft,
+                matchedAccountId = matchedAccount?.id,
+                existingLedger = snapshot.ledger,
+                existingCandidates = mutableCandidates
+            )
+
+            var aiEnhanced = false
+            if (aiEnabled && draft.needsAiEnrichment && duplicate == null && aiCallsRemaining > 0) {
+                aiCallsRemaining--
+                val groupKey = SmsTransactionEngine.directionForKind(draft.detectedKind)
+                val allowedCats = activeCategoryNamesByGroup[groupKey].orEmpty()
+                    .ifEmpty { activeCategories.map { it.name } }
+                val enriched = aiService.enrichAmbiguousSms(
+                    redactedSnippet = draft.redactedPreview,
+                    sender = draft.senderAddress,
+                    detectedKindLabel = draft.detectedKind.label,
+                    availableCategories = allowedCats
+                )
+                if (enriched != null) {
+                    aiEnhanced = true
+                    draft = draft.copy(
+                        merchantName = enriched.merchantName.ifBlank { draft.merchantName },
+                        suggestedCategory = enriched.suggestedCategory,
+                        categoryReason = "AI: ${enriched.categoryReason}",
+                        confidenceScore = maxOf(draft.confidenceScore, enriched.confidenceScore)
+                    )
+                }
+            }
+
+            val shouldAuto = SmsTransactionEngine.shouldAutoRecord(
+                mode = mode,
+                draft = draft,
+                matchedAccount = matchedAccount,
+                duplicate = duplicate
+            )
+
+            val status = when {
+                duplicate != null -> SmsReviewStatus.DUPLICATE
+                shouldAuto -> SmsReviewStatus.AUTO_RECORDED
+                else -> SmsReviewStatus.AWAITING_REVIEW
+            }
+
+            val res = repository.recordSmsCandidate(
+                draft = draft,
+                matchedAccount = matchedAccount,
+                reviewStatus = status,
+                duplicateOfId = duplicate?.existingId,
+                duplicateReason = duplicate?.reason,
+                aiEnhanced = aiEnhanced,
+                preserveEvidence = preserveEvidence,
+                autoRecordToLedger = shouldAuto
+            )
+            res.onSuccess { newId ->
+                when (status) {
+                    SmsReviewStatus.AUTO_RECORDED -> autoRecordedCount++
+                    SmsReviewStatus.DUPLICATE -> duplicateCount++
+                    else -> addedReviewCount++
+                }
+                mutableCandidates += SmsTransactionCandidate(
+                    id = newId,
+                    userId = currentUserId,
+                    messageFingerprint = draft.messageFingerprint,
+                    senderAddress = draft.senderAddress,
+                    bankName = draft.bankName,
+                    maskedAccountDigits = draft.maskedAccountDigits,
+                    matchedAccountId = matchedAccount?.id,
+                    matchedAccountName = matchedAccount?.name,
+                    detectedKind = draft.detectedKind.name,
+                    lifecycleStatus = draft.lifecycleStatus.name,
+                    amountPaise = draft.amountPaise,
+                    merchantName = draft.merchantName,
+                    paymentMethod = draft.paymentMethod.name,
+                    referenceId = draft.referenceId,
+                    transactionDateMillis = draft.transactionDateMillis,
+                    suggestedCategory = draft.suggestedCategory,
+                    reviewStatus = status.name
+                )
+            }
+        }
+
+        if (updateScanTimestamp) {
+            repository.updateUserSettings(smsLastScanMillis = System.currentTimeMillis())
+        }
+
+        if (showSummaryToast) {
+            val parts = buildList {
+                if (autoRecordedCount > 0) add("$autoRecordedCount auto-recorded")
+                if (addedReviewCount > 0) add("$addedReviewCount awaiting review")
+                if (duplicateCount > 0) add("$duplicateCount duplicate(s) flagged")
+            }
+            _snackbarMessage.value = if (parts.isEmpty()) {
+                "All scanned financial SMS alerts are already up to date"
+            } else {
+                "SMS scan complete: ${parts.joinToString(" · ")}"
+            }
+        }
+    }
+
+    fun approveSmsCandidate(
+        candidate: SmsTransactionCandidate,
+        finalAmountPaise: Long,
+        finalKind: SmsDetectedKind,
+        finalCategory: String,
+        finalSubcategory: String?,
+        finalMerchant: String,
+        finalDescription: String,
+        finalDateMillis: Long,
+        finalAccount: FinancialAccount?,
+        destinationAccount: FinancialAccount? = null,
+        saveRuleForMerchant: Boolean = false,
+        linkedLoanId: String? = null,
+        linkedInvestmentAssetId: String? = null,
+        linkedRepaymentLendingId: String? = null,
+        linkedBorrowerIdForLending: String? = null,
+        linkedRefundTxId: String? = null
+    ) {
+        val snapshot = uiState.value
+        val direction = SmsTransactionEngine.directionForKind(finalKind)
+        val cleanKw = finalMerchant.trim().lowercase()
+        val existingRule = snapshot.categoryRules.firstOrNull {
+            it.keyword.equals(cleanKw, ignoreCase = true) && it.txDirection == direction
+        }
+        val linkedLoanVal = linkedLoanId?.let { id -> snapshot.loanValuations.firstOrNull { it.loan.id == id } }
+        val linkedAsset = linkedInvestmentAssetId?.let { id -> snapshot.accounts.firstOrNull { it.id == id } }
+        val linkedRepaymentLending = linkedRepaymentLendingId?.let { id ->
+            snapshot.lendingValuations.firstOrNull { it.record.id == id }
+        }
+        val linkedBorrower = linkedBorrowerIdForLending?.let { id ->
+            snapshot.borrowers.firstOrNull { it.id == id }
+        }
+        val linkedRefundTx = linkedRefundTxId?.let { id ->
+            snapshot.ledger.firstOrNull { it.id == id }
+        }
+        viewModelScope.launch {
+            repository.approveSmsCandidate(
+                candidate = candidate,
+                finalAmountPaise = finalAmountPaise,
+                finalKind = finalKind,
+                finalCategory = finalCategory,
+                finalSubcategory = finalSubcategory,
+                finalMerchant = finalMerchant,
+                finalDescription = finalDescription,
+                finalDateMillis = finalDateMillis,
+                finalAccount = finalAccount,
+                destinationAccount = destinationAccount,
+                saveRuleForMerchant = saveRuleForMerchant,
+                existingRuleId = existingRule?.id,
+                existingRuleMatchCount = existingRule?.matchCount ?: 0L,
+                linkedLoanValuation = linkedLoanVal,
+                linkedInvestmentAsset = linkedAsset,
+                linkedRepaymentLending = linkedRepaymentLending,
+                linkedBorrowerForLending = linkedBorrower,
+                linkedRefundForTx = linkedRefundTx
+            ).onSuccess {
+                _snackbarMessage.value = when {
+                    linkedLoanVal != null -> "Saved & linked to ${linkedLoanVal.loan.loanName}"
+                    linkedAsset != null -> "Saved & added to ${linkedAsset.name}"
+                    linkedRepaymentLending != null -> "Saved & recorded repayment from ${linkedRepaymentLending.record.borrowerName}"
+                    linkedBorrower != null -> "Saved & recorded money lent to ${linkedBorrower.name}"
+                    linkedRefundTx != null -> "Refund saved & linked to original purchase"
+                    saveRuleForMerchant -> "Transaction saved & rule learned for \"$finalMerchant\""
+                    else -> "Transaction approved and saved"
+                }
+            }.onFailure {
+                _snackbarMessage.value = it.localizedMessage ?: "Failed to approve SMS transaction"
+            }
+        }
+    }
+
+    fun ignoreSmsCandidate(candidateId: String, markAsDuplicate: Boolean = false) {
+        viewModelScope.launch {
+            repository.markSmsCandidateIgnored(candidateId, markAsDuplicate)
+                .onSuccess {
+                    _snackbarMessage.value = if (markAsDuplicate) "Marked as duplicate" else "SMS transaction ignored"
+                }
+                .onFailure {
+                    _snackbarMessage.value = it.localizedMessage ?: "Update failed"
+                }
+        }
+    }
+
+    fun clearSmsCandidates(includeApproved: Boolean = false) {
+        val targets = uiState.value.smsCandidates.filter { cand ->
+            includeApproved || cand.reviewStatus == SmsReviewStatus.IGNORED.name || cand.reviewStatus == SmsReviewStatus.DUPLICATE.name
+        }.map { it.id }
+        if (targets.isEmpty()) {
+            _snackbarMessage.value = "Nothing to clear"
+            return
+        }
+        viewModelScope.launch {
+            repository.clearSmsCandidates(targets)
+                .onSuccess { count -> _snackbarMessage.value = "Cleared $count SMS item(s)" }
+                .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Clear failed" }
+        }
+    }
+
+    fun saveCategory(
+        existingId: String?,
+        name: String,
+        groupType: CategoryGroupType,
+        iconKey: String,
+        colorHex: String,
+        subcategories: List<String>,
+        isDefault: Boolean = false,
+        archived: Boolean = false,
+        sortOrder: Long = 50L
+    ) {
+        viewModelScope.launch {
+            repository.saveCategory(
+                existingId = existingId,
+                name = name,
+                groupType = groupType,
+                iconKey = iconKey,
+                colorHex = colorHex,
+                subcategories = subcategories,
+                isDefault = isDefault,
+                archived = archived,
+                sortOrder = sortOrder
+            ).onSuccess {
+                _snackbarMessage.value = if (archived) "Category archived" else "Category \"$name\" saved"
+            }.onFailure {
+                _snackbarMessage.value = it.localizedMessage ?: "Failed to save category"
+            }
+        }
+    }
+
+    fun deleteCategory(category: FinanceCategory) {
+        viewModelScope.launch {
+            if (category.isDefault) {
+                // Default categories are archived cleanly rather than breaking references
+                repository.saveCategory(
+                    existingId = category.id,
+                    name = category.name,
+                    groupType = CategoryGroupType.fromRaw(category.groupType),
+                    iconKey = category.iconKey,
+                    colorHex = category.colorHex,
+                    subcategories = category.subcategories,
+                    isDefault = true,
+                    archived = !category.archived,
+                    sortOrder = category.sortOrder
+                ).onSuccess {
+                    _snackbarMessage.value = if (category.archived) "Category restored" else "Category archived"
+                }.onFailure {
+                    _snackbarMessage.value = it.localizedMessage ?: "Action failed"
+                }
+            } else {
+                repository.deleteCategory(category.id)
+                    .onSuccess { _snackbarMessage.value = "Custom category deleted" }
+                    .onFailure { _snackbarMessage.value = it.localizedMessage ?: "Delete failed" }
+            }
+        }
+    }
+
+    fun saveCategoryRuleDetailed(
+        keyword: String,
+        category: String,
+        txDirection: String,
+        subcategory: String? = null,
+        matchField: String = "MERCHANT",
+        ruleSource: String = "USER"
+    ) {
+        val cleanKw = keyword.trim().lowercase()
+        val existing = uiState.value.categoryRules.firstOrNull {
+            it.keyword.equals(cleanKw, ignoreCase = true) && it.txDirection == txDirection
+        }
+        viewModelScope.launch {
+            repository.saveCategoryRule(
+                keyword = cleanKw,
+                category = category,
+                txDirection = txDirection,
+                existingRuleId = existing?.id,
+                existingMatchCount = existing?.matchCount ?: 0L,
+                subcategory = subcategory,
+                matchField = matchField,
+                ruleSource = ruleSource
+            ).onSuccess {
+                _snackbarMessage.value = "Rule saved: \"$cleanKw\" → $category"
+            }.onFailure {
+                _snackbarMessage.value = it.localizedMessage ?: "Could not save rule"
+            }
+        }
+    }
+
+    fun acceptSuggestedCategoryRule(suggestion: SuggestedCategoryRule) {
+        saveCategoryRuleDetailed(
+            keyword = suggestion.merchantKeyword,
+            category = suggestion.suggestedCategory,
+            txDirection = suggestion.txDirection,
+            subcategory = suggestion.suggestedSubcategory,
+            matchField = "MERCHANT",
+            ruleSource = "AI_SUGGESTED"
+        )
     }
 
     private companion object {

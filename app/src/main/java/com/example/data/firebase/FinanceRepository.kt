@@ -12,27 +12,44 @@ import com.example.data.model.CapitalReturnEvent
 import com.example.data.model.CapitalReturnEventType
 import com.example.data.model.CapitalReturnMethod
 import com.example.data.model.CapitalSourceType
+import com.example.data.model.CategoryGroupType
 import com.example.data.model.CategoryRule
+import com.example.data.model.CompoundingFrequency
 import com.example.data.model.DocumentReviewStatus
 import com.example.data.model.EmiPaymentRecord
 import com.example.data.model.EmiPaymentType
+import com.example.data.model.EmiScheduleStatus
+import com.example.data.model.FinanceCategory
 import com.example.data.model.FinancialAccount
 import com.example.data.model.FinancialDocument
 import com.example.data.model.FinancialGoal
 import com.example.data.model.FinancialObligation
 import com.example.data.model.FinancialReminder
+import com.example.data.model.InterestType
 import com.example.data.model.LedgerTransaction
 import com.example.data.model.LedgerTxType
 import com.example.data.model.LendingRecord
+import com.example.data.model.LendingValuation
 import com.example.data.model.LoanRecord
 import com.example.data.model.LoanStatus
+import com.example.data.model.LoanValuation
 import com.example.data.model.ObligationCategory
 import com.example.data.model.ObligationFrequency
 import com.example.data.model.ObligationStatus
+import com.example.data.model.RatePeriod
+import com.example.data.model.RepaymentAllocationType
+import com.example.data.model.RepaymentFrequency
 import com.example.data.model.RepaymentRecord
+import com.example.data.model.RepaymentType
+import com.example.data.model.SmsDetectedKind
+import com.example.data.model.SmsParsedDraft
+import com.example.data.model.SmsReviewStatus
+import com.example.data.model.SmsTransactionCandidate
+import com.example.data.model.SmsTxLifecycleStatus
 import com.example.data.model.UserProfile
 import com.example.domain.engine.FinanceDateUtils
 import com.example.domain.engine.IndianCurrencyFormatter
+import com.example.domain.engine.SmsTransactionEngine
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -176,6 +193,12 @@ class FinanceRepository(
     fun observeCapitalReturns(uid: String): Flow<List<CapitalReturnEvent>> =
         observeCollection(uid, "capitalReturns", CapitalReturnEvent::class.java, "eventDateMillis", descending = true)
 
+    fun observeCategories(uid: String): Flow<List<FinanceCategory>> =
+        observeCollection(uid, "categories", FinanceCategory::class.java, "sortOrder", descending = false)
+
+    fun observeSmsCandidates(uid: String): Flow<List<SmsTransactionCandidate>> =
+        observeCollection(uid, "smsCandidates", SmsTransactionCandidate::class.java, "transactionDateMillis", descending = true)
+
     // ---- Profile & Settings ----
 
     suspend fun ensureUserProfileExists(): Result<Unit> {
@@ -221,7 +244,11 @@ class FinanceRepository(
         aiAssistantEnabled: Boolean? = null,
         aiDataDisclosureAccepted: Boolean? = null,
         lowBalanceAlertPaise: Long? = null,
-        notificationsEnabled: Boolean? = null
+        notificationsEnabled: Boolean? = null,
+        smsMonitoringEnabled: Boolean? = null,
+        smsRecordingMode: String? = null,
+        smsPreserveEvidence: Boolean? = null,
+        smsLastScanMillis: Long? = null
     ): Result<Unit> {
         var path = "users/unknown"
         return try {
@@ -238,6 +265,10 @@ class FinanceRepository(
             aiDataDisclosureAccepted?.let { updates["aiDataDisclosureAccepted"] = it }
             lowBalanceAlertPaise?.let { updates["lowBalanceAlertPaise"] = it.coerceAtLeast(0L) }
             notificationsEnabled?.let { updates["notificationsEnabled"] = it }
+            smsMonitoringEnabled?.let { updates["smsMonitoringEnabled"] = it }
+            smsRecordingMode?.let { updates["smsRecordingMode"] = it }
+            smsPreserveEvidence?.let { updates["smsPreserveEvidence"] = it }
+            smsLastScanMillis?.let { updates["smsLastScanMillis"] = it.coerceAtLeast(0L) }
             userDoc(uid).update(updates).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -409,7 +440,9 @@ class FinanceRepository(
         expectedRepaymentDateMillis: Long,
         repaymentFrequency: String,
         notes: String?,
-        attachmentUri: String?
+        attachmentUri: String?,
+        fundedFromLoanId: String? = null,
+        fundedFromLoanName: String? = null
     ): Result<String> {
         var path = "users/unknown/lendings"
         return try {
@@ -504,6 +537,51 @@ class FinanceRepository(
                 "updatedAt" to FieldValue.serverTimestamp()
             ).filterValues { it != null }
             batch.set(userDoc(uid).collection("ledger").document(txId), txPayload)
+
+            // If funded from a Loan, automatically create the CapitalAllocation lineage link
+            if (!fundedFromLoanId.isNullOrBlank()) {
+                val cleanLoanName = (fundedFromLoanName?.trim()?.take(120)).orEmpty().ifBlank { "Loan" }
+                val allocId = newDocId("alloc")
+                val annualReturnBps = when {
+                    !interestApplicable -> 0L
+                    ratePeriod == RatePeriod.MONTHLY.name -> (interestRateBps * 12L).coerceIn(0L, 100000L)
+                    else -> interestRateBps.coerceIn(0L, 100000L)
+                }
+                val capReturnMethod = when {
+                    !interestApplicable -> CapitalReturnMethod.NONE.name
+                    interestType == InterestType.SIMPLE.name -> CapitalReturnMethod.SIMPLE_INTEREST.name
+                    interestType == InterestType.COMPOUND.name -> CapitalReturnMethod.COMPOUND_INTEREST.name
+                    interestType == InterestType.FIXED_TOTAL.name -> CapitalReturnMethod.FIXED_RETURN.name
+                    else -> CapitalReturnMethod.ACTUAL_REALIZED.name
+                }
+                val allocPayload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "sourceType" to CapitalSourceType.LOAN.name,
+                    "sourceId" to fundedFromLoanId.take(128),
+                    "sourceName" to cleanLoanName,
+                    "rootSourceType" to CapitalSourceType.LOAN.name,
+                    "rootSourceId" to fundedFromLoanId.take(128),
+                    "rootSourceName" to cleanLoanName,
+                    "destinationType" to CapitalDestinationType.LENDING.name,
+                    "destinationEntityId" to lendingId,
+                    "destinationName" to "Lent to $cleanName".take(120),
+                    "amountPaise" to principalPaise,
+                    "returnedPrincipalPaise" to 0L,
+                    "currentValuationPaise" to principalPaise,
+                    "realizedReturnPaise" to 0L,
+                    "returnMethod" to capReturnMethod,
+                    "expectedReturnRateBps" to annualReturnBps,
+                    "fixedExpectedReturnPaise" to if (interestType == InterestType.FIXED_TOTAL.name) fixedInterestPaise.coerceAtLeast(0L) else 0L,
+                    "allocationDateMillis" to lendingDateMillis.coerceAtLeast(0L),
+                    "status" to CapitalAllocationStatus.ACTIVE.name,
+                    "purpose" to "Loan-funded lending to $cleanName".take(160),
+                    "relatedLedgerTxId" to txId,
+                    "notes" to notes?.trim()?.take(500)?.takeIf { it.isNotEmpty() },
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(userDoc(uid).collection("capitalAllocations").document(allocId), allocPayload)
+            }
 
             addAuditToBatch(batch, uid, "CREATE_LENDING", "LENDING", lendingId, "Lent ${IndianCurrencyFormatter.formatPaise(principalPaise)} to $cleanName")
             batch.commit().await()
@@ -1004,6 +1082,32 @@ class FinanceRepository(
         }
     }
 
+    suspend fun linkTransactionAsRefund(
+        refundTx: LedgerTransaction,
+        originalExpense: LedgerTransaction
+    ): Result<Unit> {
+        var path = "users/unknown/ledger/${refundTx.id}"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/ledger/${refundTx.id}"
+            val label = originalExpense.relatedEntityName?.takeIf { it.isNotBlank() } ?: originalExpense.category
+            userDoc(uid).collection("ledger").document(refundTx.id).update(
+                mapOf(
+                    "category" to "Refunds",
+                    "relatedEntityId" to originalExpense.id.take(128),
+                    "relatedEntityName" to "Refund for $label".take(100),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun deleteLedgerTransaction(tx: LedgerTransaction): Result<Unit> {
         var path = "users/unknown/ledger/${tx.id}"
         return try {
@@ -1398,7 +1502,10 @@ class FinanceRepository(
         category: String,
         txDirection: String,
         existingRuleId: String? = null,
-        existingMatchCount: Long = 0L
+        existingMatchCount: Long = 0L,
+        subcategory: String? = null,
+        matchField: String = "ANY",
+        ruleSource: String = "USER"
     ): Result<String> {
         var path = "users/unknown/categoryRules"
         return try {
@@ -1407,28 +1514,34 @@ class FinanceRepository(
             require(cleanKw.length >= 2) { "Rule keyword must be at least 2 characters" }
             val ruleId = existingRuleId?.takeIf { it.isNotBlank() } ?: newDocId("rule")
             path = "users/$uid/categoryRules/$ruleId"
+            val cleanSub = subcategory?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
             if (!existingRuleId.isNullOrBlank()) {
-                userDoc(uid).collection("categoryRules").document(ruleId).update(
-                    mapOf(
-                        "keyword" to cleanKw,
-                        "category" to category.trim().take(60),
-                        "txDirection" to txDirection,
-                        "matchCount" to (existingMatchCount + 1L),
-                        "active" to true,
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
-            } else {
-                val payload = mapOf(
-                    "userId" to uid,
+                val updates = mutableMapOf<String, Any>(
                     "keyword" to cleanKw,
                     "category" to category.trim().take(60),
                     "txDirection" to txDirection,
+                    "matchField" to matchField.take(24),
+                    "ruleSource" to ruleSource.take(24),
+                    "matchCount" to (existingMatchCount + 1L),
+                    "active" to true,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                if (cleanSub != null) updates["subcategory"] = cleanSub
+                userDoc(uid).collection("categoryRules").document(ruleId).update(updates).await()
+            } else {
+                val payload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "keyword" to cleanKw,
+                    "category" to category.trim().take(60),
+                    "subcategory" to cleanSub,
+                    "txDirection" to txDirection,
+                    "matchField" to matchField.take(24),
+                    "ruleSource" to ruleSource.take(24),
                     "matchCount" to 1L,
                     "active" to true,
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
-                )
+                ).filterValues { it != null }
                 userDoc(uid).collection("categoryRules").document(ruleId).set(payload).await()
             }
             Result.success(ruleId)
@@ -1971,6 +2084,565 @@ class FinanceRepository(
             addAuditToBatch(batch, uid, "DELETE_CAPITAL_ALLOCATION", "CAPITAL_ALLOCATION", allocationId, "Deleted capital allocation $allocationId")
             batch.commit().await()
             Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    // ---- Flexible Categories & SMS Auto-Tracking ----
+
+    suspend fun saveCategory(
+        existingId: String?,
+        name: String,
+        groupType: CategoryGroupType,
+        iconKey: String,
+        colorHex: String,
+        subcategories: List<String>,
+        isDefault: Boolean = false,
+        archived: Boolean = false,
+        sortOrder: Long = 50L
+    ): Result<String> {
+        var path = "users/unknown/categories"
+        return try {
+            val uid = requireUserId()
+            val cleanName = name.trim().take(60)
+            require(cleanName.isNotEmpty()) { "Category name is required" }
+            val cleanSubs = subcategories.map { it.trim().take(40) }.filter { it.isNotEmpty() }.distinct().take(30)
+            val catId = existingId?.takeIf { it.isNotBlank() } ?: newDocId("cat")
+            path = "users/$uid/categories/$catId"
+            val docRef = userDoc(uid).collection("categories").document(catId)
+            val snap = if (!existingId.isNullOrBlank()) docRef.get().await() else null
+            if (snap != null && snap.exists()) {
+                docRef.update(
+                    mapOf(
+                        "name" to cleanName,
+                        "groupType" to groupType.name,
+                        "iconKey" to iconKey.trim().take(40).ifEmpty { "category" },
+                        "colorHex" to colorHex.trim().take(12).ifEmpty { "#0F766E" },
+                        "subcategories" to cleanSubs,
+                        "isDefault" to isDefault,
+                        "archived" to archived,
+                        "sortOrder" to sortOrder.coerceAtLeast(0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                val payload = mapOf(
+                    "userId" to uid,
+                    "name" to cleanName,
+                    "groupType" to groupType.name,
+                    "iconKey" to iconKey.trim().take(40).ifEmpty { "category" },
+                    "colorHex" to colorHex.trim().take(12).ifEmpty { "#0F766E" },
+                    "subcategories" to cleanSubs,
+                    "isDefault" to isDefault,
+                    "archived" to archived,
+                    "sortOrder" to sortOrder.coerceAtLeast(0L),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+                docRef.set(payload).await()
+            }
+            Result.success(catId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCategory(categoryId: String): Result<Unit> {
+        var path = "users/unknown/categories/$categoryId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/categories/$categoryId"
+            userDoc(uid).collection("categories").document(categoryId).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun recordSmsCandidate(
+        draft: SmsParsedDraft,
+        matchedAccount: FinancialAccount?,
+        reviewStatus: SmsReviewStatus,
+        duplicateOfId: String? = null,
+        duplicateReason: String? = null,
+        aiEnhanced: Boolean = false,
+        preserveEvidence: Boolean = false,
+        autoRecordToLedger: Boolean = false
+    ): Result<String> {
+        var path = "users/unknown/smsCandidates"
+        return try {
+            val uid = requireUserId()
+            val candidateId = newDocId("sms")
+            path = "users/$uid/smsCandidates/$candidateId"
+            val batch = db.batch()
+
+            var linkedLedgerTxId: String? = null
+            if (autoRecordToLedger &&
+                draft.lifecycleStatus == SmsTxLifecycleStatus.COMPLETED &&
+                matchedAccount != null &&
+                draft.amountPaise > 0L
+            ) {
+                val txId = newDocId("tx")
+                linkedLedgerTxId = txId
+                val ledgerType = SmsTransactionEngine.toLedgerTxType(draft.detectedKind)
+                val txPayload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "txType" to ledgerType.name,
+                    "amountPaise" to draft.amountPaise,
+                    "principalPortionPaise" to draft.amountPaise,
+                    "interestPortionPaise" to 0L,
+                    "category" to draft.suggestedCategory.take(60),
+                    "subcategory" to draft.suggestedSubcategory?.take(60)?.takeIf { it.isNotBlank() },
+                    "dateMillis" to draft.transactionDateMillis.coerceAtLeast(0L),
+                    "paymentMethod" to draft.paymentMethod.name,
+                    "accountId" to matchedAccount.id,
+                    "relatedEntityId" to candidateId,
+                    "relatedEntityName" to draft.merchantName.take(100).ifBlank { null },
+                    "referenceId" to draft.referenceId?.take(100)?.takeIf { it.isNotBlank() },
+                    "recurring" to false,
+                    "recurringDay" to 0L,
+                    "sourceType" to "SMS_AUTO",
+                    "sourceFingerprint" to draft.messageFingerprint.take(128),
+                    "confidenceScore" to draft.confidenceScore.toLong().coerceIn(0L, 100L),
+                    "notes" to draft.description.take(500).ifBlank { null },
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(userDoc(uid).collection("ledger").document(txId), txPayload)
+
+                val balanceDelta = if (draft.detectedKind.isDebit) -draft.amountPaise else draft.amountPaise
+                batch.update(
+                    userDoc(uid).collection("accounts").document(matchedAccount.id),
+                    mapOf(
+                        "currentBalancePaise" to FieldValue.increment(balanceDelta),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                )
+                addAuditToBatch(
+                    batch,
+                    uid,
+                    "SMS_AUTO_RECORDED",
+                    "LEDGER",
+                    txId,
+                    "Auto-recorded ${draft.detectedKind.label} of ${IndianCurrencyFormatter.formatPaise(draft.amountPaise)} (${draft.merchantName}) → ${draft.suggestedCategory}"
+                )
+            }
+
+            val candPayload = mapOf<String, Any?>(
+                "userId" to uid,
+                "messageFingerprint" to draft.messageFingerprint.take(128),
+                "senderAddress" to draft.senderAddress.take(64),
+                "bankName" to draft.bankName?.take(80)?.takeIf { it.isNotBlank() },
+                "maskedAccountDigits" to draft.maskedAccountDigits?.take(16)?.takeIf { it.isNotBlank() },
+                "matchedAccountId" to matchedAccount?.id?.take(128),
+                "matchedAccountName" to matchedAccount?.name?.take(80),
+                "detectedKind" to draft.detectedKind.name,
+                "lifecycleStatus" to draft.lifecycleStatus.name,
+                "amountPaise" to draft.amountPaise.coerceAtLeast(0L),
+                "availableBalancePaise" to draft.availableBalancePaise,
+                "merchantName" to draft.merchantName.take(120),
+                "counterpartyName" to draft.counterpartyName?.take(120)?.takeIf { it.isNotBlank() },
+                "paymentMethod" to draft.paymentMethod.name,
+                "referenceId" to draft.referenceId?.take(100)?.takeIf { it.isNotBlank() },
+                "transactionDateMillis" to draft.transactionDateMillis.coerceAtLeast(0L),
+                "suggestedCategory" to draft.suggestedCategory.take(60),
+                "suggestedSubcategory" to draft.suggestedSubcategory?.take(60)?.takeIf { it.isNotBlank() },
+                "categoryReason" to draft.categoryReason.take(240),
+                "description" to draft.description.take(300),
+                "confidenceScore" to draft.confidenceScore.toLong().coerceIn(0L, 100L),
+                "aiEnhanced" to aiEnhanced,
+                "reviewStatus" to reviewStatus.name,
+                "duplicateOfId" to duplicateOfId?.take(128)?.takeIf { it.isNotBlank() },
+                "duplicateReason" to duplicateReason?.take(200)?.takeIf { it.isNotBlank() },
+                "linkedLedgerTxId" to linkedLedgerTxId,
+                "redactedEvidence" to if (preserveEvidence) draft.redactedPreview.take(400) else null,
+                "userCorrectedCategory" to false,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            ).filterValues { it != null }
+            batch.set(userDoc(uid).collection("smsCandidates").document(candidateId), candPayload)
+            batch.commit().await()
+            Result.success(candidateId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun approveSmsCandidate(
+        candidate: SmsTransactionCandidate,
+        finalAmountPaise: Long,
+        finalKind: SmsDetectedKind,
+        finalCategory: String,
+        finalSubcategory: String?,
+        finalMerchant: String,
+        finalDescription: String,
+        finalDateMillis: Long,
+        finalAccount: FinancialAccount?,
+        destinationAccount: FinancialAccount? = null,
+        saveRuleForMerchant: Boolean = false,
+        existingRuleId: String? = null,
+        existingRuleMatchCount: Long = 0L,
+        linkedLoanValuation: LoanValuation? = null,
+        linkedInvestmentAsset: FinancialAccount? = null,
+        linkedRepaymentLending: LendingValuation? = null,
+        linkedBorrowerForLending: BorrowerProfile? = null,
+        linkedRefundForTx: LedgerTransaction? = null
+    ): Result<String> {
+        var path = "users/unknown/smsCandidates/${candidate.id}"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/smsCandidates/${candidate.id}"
+            require(finalAmountPaise > 0L) { "Amount must be greater than zero" }
+            val cleanCategory = finalCategory.trim().take(60).ifEmpty { "Other Expenses" }
+            val cleanSub = finalSubcategory?.trim()?.take(60)?.takeIf { it.isNotEmpty() }
+            val cleanMerchant = finalMerchant.trim().take(120)
+            val cleanDesc = finalDescription.trim().take(300)
+            val categoryWasCorrected = !cleanCategory.equals(candidate.suggestedCategory, ignoreCase = true)
+
+            val batch = db.batch()
+            val lifecycle = SmsTxLifecycleStatus.fromRaw(candidate.lifecycleStatus)
+            var txId: String? = null
+
+            fun mapEmiMethod(raw: String): String = when (raw) {
+                "CASH", "UPI", "BANK_TRANSFER", "AUTO_DEBIT" -> raw
+                "NEFT", "IMPS", "NET_BANKING" -> "BANK_TRANSFER"
+                else -> "OTHER"
+            }
+
+            fun mapLendingMethod(raw: String): String = when (raw) {
+                "CASH", "UPI", "BANK_TRANSFER" -> raw
+                "NEFT", "IMPS", "NET_BANKING" -> "BANK_TRANSFER"
+                else -> "OTHER"
+            }
+
+            // Only post to ledger & mutate balances if transaction is completed (or user explicitly approves a pending one)
+            if (lifecycle != SmsTxLifecycleStatus.FAILED && lifecycle != SmsTxLifecycleStatus.REVERSED) {
+                txId = newDocId("tx")
+                var resolvedLedgerType = SmsTransactionEngine.toLedgerTxType(finalKind)
+                var resolvedCategory = cleanCategory
+                var resolvedPrincipal = finalAmountPaise
+                var resolvedInterest = 0L
+                var resolvedToAccountId: String? = destinationAccount?.id?.takeIf { it != finalAccount?.id }
+                var resolvedRelatedId: String? = candidate.id
+                var resolvedRelatedName: String? = cleanMerchant.take(100).ifBlank { null }
+
+                when {
+                    finalKind == SmsDetectedKind.LOAN_EMI && linkedLoanValuation != null -> {
+                        val loan = linkedLoanValuation.loan
+                        val nextRow = linkedLoanValuation.schedule.firstOrNull { it.status != EmiScheduleStatus.PAID }
+                        val emiNum = (nextRow?.emiNumber?.toLong() ?: (linkedLoanValuation.paidEmisCount + 1L)).coerceIn(1L, 600L)
+                        val interestComp: Long
+                        val principalComp: Long
+                        if (nextRow != null && finalAmountPaise == nextRow.emiAmountPaise) {
+                            interestComp = nextRow.interestComponentPaise.coerceIn(0L, finalAmountPaise)
+                            principalComp = (finalAmountPaise - interestComp).coerceAtLeast(0L)
+                        } else {
+                            val monthlyRate = (loan.interestRateBps / 10000.0) / 12.0
+                            interestComp = (linkedLoanValuation.principalOutstandingPaise * monthlyRate)
+                                .toLong().coerceIn(0L, finalAmountPaise)
+                            principalComp = (finalAmountPaise - interestComp).coerceAtLeast(0L)
+                        }
+                        val payId = newDocId("emi")
+                        val emiPayload = mapOf<String, Any?>(
+                            "userId" to uid,
+                            "loanId" to loan.id,
+                            "loanName" to loan.loanName.take(80),
+                            "emiNumber" to emiNum,
+                            "paymentType" to EmiPaymentType.REGULAR_EMI.name,
+                            "paymentDateMillis" to finalDateMillis.coerceAtLeast(0L),
+                            "amountPaidPaise" to finalAmountPaise,
+                            "principalComponentPaise" to principalComp,
+                            "interestComponentPaise" to interestComp,
+                            "lateFeePaise" to 0L,
+                            "paymentMethod" to mapEmiMethod(candidate.paymentMethod),
+                            "accountId" to finalAccount?.id,
+                            "notes" to cleanDesc.take(500).ifBlank { null },
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null }
+                        batch.set(userDoc(uid).collection("emiPayments").document(payId), emiPayload)
+                        resolvedLedgerType = LedgerTxType.EMI_PAID
+                        resolvedPrincipal = principalComp
+                        resolvedInterest = interestComp
+                        resolvedRelatedId = loan.id
+                        resolvedRelatedName = loan.loanName.take(100)
+                    }
+                    finalKind == SmsDetectedKind.LOAN_DISBURSEMENT && linkedLoanValuation != null -> {
+                        resolvedLedgerType = LedgerTxType.LOAN_DISBURSED
+                        resolvedRelatedId = linkedLoanValuation.loan.id
+                        resolvedRelatedName = linkedLoanValuation.loan.loanName.take(100)
+                    }
+                    finalKind == SmsDetectedKind.INVESTMENT && linkedInvestmentAsset != null -> {
+                        resolvedLedgerType = LedgerTxType.ACCOUNT_TRANSFER
+                        resolvedToAccountId = linkedInvestmentAsset.id
+                        resolvedRelatedId = linkedInvestmentAsset.id
+                        resolvedRelatedName = linkedInvestmentAsset.name.take(100)
+                        if (linkedInvestmentAsset.id != finalAccount?.id) {
+                            batch.update(
+                                userDoc(uid).collection("accounts").document(linkedInvestmentAsset.id),
+                                mapOf(
+                                    "currentBalancePaise" to FieldValue.increment(finalAmountPaise),
+                                    "investedCapitalPaise" to FieldValue.increment(finalAmountPaise),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                    finalKind == SmsDetectedKind.INCOME && linkedRepaymentLending != null -> {
+                        val lending = linkedRepaymentLending.record
+                        val interestAllocated = minOf(
+                            finalAmountPaise,
+                            linkedRepaymentLending.outstandingInterestPaise.coerceAtLeast(0L)
+                        )
+                        val principalAllocated = (finalAmountPaise - interestAllocated).coerceAtLeast(0L)
+                        val allocationType = when {
+                            principalAllocated > 0L && interestAllocated > 0L -> RepaymentAllocationType.PRINCIPAL_AND_INTEREST.name
+                            interestAllocated > 0L -> RepaymentAllocationType.INTEREST.name
+                            else -> RepaymentAllocationType.PRINCIPAL.name
+                        }
+                        val repId = newDocId("rep")
+                        val repPayload = mapOf<String, Any?>(
+                            "userId" to uid,
+                            "lendingId" to lending.id,
+                            "borrowerId" to lending.borrowerId,
+                            "borrowerName" to lending.borrowerName.take(80),
+                            "amountPaise" to finalAmountPaise,
+                            "principalAllocatedPaise" to principalAllocated,
+                            "interestAllocatedPaise" to interestAllocated,
+                            "allocationType" to allocationType,
+                            "repaymentDateMillis" to finalDateMillis.coerceAtLeast(0L),
+                            "paymentMethod" to mapLendingMethod(candidate.paymentMethod),
+                            "targetAccountId" to finalAccount?.id,
+                            "referenceId" to candidate.referenceId?.take(100)?.takeIf { it.isNotBlank() },
+                            "notes" to cleanDesc.take(500).ifBlank { null },
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null }
+                        batch.set(userDoc(uid).collection("repayments").document(repId), repPayload)
+                        resolvedLedgerType = when {
+                            principalAllocated > 0L && interestAllocated == 0L -> LedgerTxType.PRINCIPAL_REPAID
+                            interestAllocated > 0L && principalAllocated == 0L -> LedgerTxType.INTEREST_RECEIVED
+                            else -> LedgerTxType.MONEY_RECEIVED
+                        }
+                        resolvedPrincipal = principalAllocated
+                        resolvedInterest = interestAllocated
+                        resolvedRelatedId = lending.id
+                        resolvedRelatedName = lending.borrowerName.take(100)
+                    }
+                    (finalKind == SmsDetectedKind.EXPENSE || finalKind == SmsDetectedKind.ACCOUNT_TRANSFER) && linkedBorrowerForLending != null -> {
+                        val lendingId = newDocId("lnd")
+                        val lendingPayload = mapOf<String, Any?>(
+                            "userId" to uid,
+                            "borrowerId" to linkedBorrowerForLending.id,
+                            "borrowerName" to linkedBorrowerForLending.name.take(80),
+                            "principalPaise" to finalAmountPaise,
+                            "lendingDateMillis" to finalDateMillis.coerceAtLeast(0L),
+                            "paymentMethod" to mapLendingMethod(candidate.paymentMethod),
+                            "sourceAccountId" to finalAccount?.id,
+                            "interestApplicable" to false,
+                            "interestRateBps" to 0L,
+                            "ratePeriod" to RatePeriod.MONTHLY.name,
+                            "interestType" to InterestType.NONE.name,
+                            "fixedInterestPaise" to 0L,
+                            "compoundingFrequency" to CompoundingFrequency.MONTHLY.name,
+                            "repaymentType" to RepaymentType.FLEXIBLE.name,
+                            "expectedRepaymentDateMillis" to 0L,
+                            "repaymentFrequency" to RepaymentFrequency.FLEXIBLE.name,
+                            "notes" to cleanDesc.take(500).ifBlank { null },
+                            "termHistory" to emptyList<Map<String, Any>>(),
+                            "statusHistory" to emptyList<Map<String, Any>>(),
+                            "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        ).filterValues { it != null }
+                        batch.set(userDoc(uid).collection("lendings").document(lendingId), lendingPayload)
+                        resolvedLedgerType = LedgerTxType.MONEY_LENT
+                        resolvedCategory = "Money Lent"
+                        resolvedRelatedId = lendingId
+                        resolvedRelatedName = linkedBorrowerForLending.name.take(100)
+                    }
+                    finalKind == SmsDetectedKind.REFUND && linkedRefundForTx != null -> {
+                        resolvedRelatedId = linkedRefundForTx.id
+                        resolvedRelatedName = "${cleanMerchant.ifBlank { "Refund" }} · Refund for ${linkedRefundForTx.category}".take(100)
+                    }
+                }
+
+                val txPayload = mapOf<String, Any?>(
+                    "userId" to uid,
+                    "txType" to resolvedLedgerType.name,
+                    "amountPaise" to finalAmountPaise,
+                    "principalPortionPaise" to resolvedPrincipal,
+                    "interestPortionPaise" to resolvedInterest,
+                    "category" to resolvedCategory,
+                    "subcategory" to cleanSub,
+                    "dateMillis" to finalDateMillis.coerceAtLeast(0L),
+                    "paymentMethod" to candidate.paymentMethod,
+                    "accountId" to finalAccount?.id,
+                    "toAccountId" to resolvedToAccountId,
+                    "relatedEntityId" to resolvedRelatedId,
+                    "relatedEntityName" to resolvedRelatedName,
+                    "referenceId" to candidate.referenceId?.take(100)?.takeIf { it.isNotBlank() },
+                    "recurring" to false,
+                    "recurringDay" to 0L,
+                    "sourceType" to "SMS_REVIEWED",
+                    "sourceFingerprint" to candidate.messageFingerprint.take(128),
+                    "confidenceScore" to candidate.confidenceScore.coerceIn(0L, 100L),
+                    "notes" to cleanDesc.take(500).ifBlank { null },
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                ).filterValues { it != null }
+                batch.set(userDoc(uid).collection("ledger").document(txId), txPayload)
+
+                if (finalAccount != null) {
+                    val delta = if (finalKind.isDebit) -finalAmountPaise else finalAmountPaise
+                    batch.update(
+                        userDoc(uid).collection("accounts").document(finalAccount.id),
+                        mapOf(
+                            "currentBalancePaise" to FieldValue.increment(delta),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+                val isInvestmentLinked = finalKind == SmsDetectedKind.INVESTMENT && linkedInvestmentAsset != null
+                if (!isInvestmentLinked && destinationAccount != null && destinationAccount.id != finalAccount?.id && finalKind.isDebit) {
+                    batch.update(
+                        userDoc(uid).collection("accounts").document(destinationAccount.id),
+                        mapOf(
+                            "currentBalancePaise" to FieldValue.increment(finalAmountPaise),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    )
+                }
+
+                addAuditToBatch(
+                    batch,
+                    uid,
+                    "SMS_REVIEW_APPROVED",
+                    "LEDGER",
+                    txId,
+                    "Approved SMS ${finalKind.label} of ${IndianCurrencyFormatter.formatPaise(finalAmountPaise)} ($cleanMerchant) → $resolvedCategory"
+                )
+            }
+
+            val candUpdates = mutableMapOf<String, Any>(
+                "detectedKind" to finalKind.name,
+                "amountPaise" to finalAmountPaise,
+                "merchantName" to cleanMerchant,
+                "suggestedCategory" to cleanCategory,
+                "description" to cleanDesc,
+                "transactionDateMillis" to finalDateMillis.coerceAtLeast(0L),
+                "reviewStatus" to SmsReviewStatus.APPROVED.name,
+                "userCorrectedCategory" to (candidate.userCorrectedCategory || categoryWasCorrected),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (cleanSub != null) candUpdates["suggestedSubcategory"] = cleanSub
+            if (finalAccount != null) {
+                candUpdates["matchedAccountId"] = finalAccount.id
+                candUpdates["matchedAccountName"] = finalAccount.name.take(80)
+            }
+            if (txId != null) {
+                candUpdates["linkedLedgerTxId"] = txId
+            }
+            if (categoryWasCorrected) {
+                candUpdates["categoryReason"] = "Categorized by you as $cleanCategory"
+            }
+            batch.update(userDoc(uid).collection("smsCandidates").document(candidate.id), candUpdates)
+
+            if (saveRuleForMerchant && cleanMerchant.length >= 2) {
+                val kw = cleanMerchant.lowercase().take(80)
+                val direction = SmsTransactionEngine.directionForKind(finalKind)
+                val ruleId = existingRuleId?.takeIf { it.isNotBlank() } ?: newDocId("rule")
+                val ruleRef = userDoc(uid).collection("categoryRules").document(ruleId)
+                if (!existingRuleId.isNullOrBlank()) {
+                    val ruleUpdates = mutableMapOf<String, Any>(
+                        "keyword" to kw,
+                        "category" to cleanCategory,
+                        "txDirection" to direction,
+                        "matchField" to "MERCHANT",
+                        "ruleSource" to "USER",
+                        "matchCount" to (existingRuleMatchCount + 1L),
+                        "active" to true,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                    if (cleanSub != null) ruleUpdates["subcategory"] = cleanSub
+                    batch.update(ruleRef, ruleUpdates)
+                } else {
+                    val rulePayload = mapOf<String, Any?>(
+                        "userId" to uid,
+                        "keyword" to kw,
+                        "category" to cleanCategory,
+                        "subcategory" to cleanSub,
+                        "txDirection" to direction,
+                        "matchField" to "MERCHANT",
+                        "ruleSource" to "USER",
+                        "matchCount" to 1L,
+                        "active" to true,
+                        "createdAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    ).filterValues { it != null }
+                    batch.set(ruleRef, rulePayload)
+                }
+            }
+
+            batch.commit().await()
+            Result.success(txId ?: candidate.id)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.WRITE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markSmsCandidateIgnored(candidateId: String, markAsDuplicate: Boolean = false): Result<Unit> {
+        var path = "users/unknown/smsCandidates/$candidateId"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/smsCandidates/$candidateId"
+            val newStatus = if (markAsDuplicate) SmsReviewStatus.DUPLICATE.name else SmsReviewStatus.IGNORED.name
+            userDoc(uid).collection("smsCandidates").document(candidateId).update(
+                mapOf(
+                    "reviewStatus" to newStatus,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun clearSmsCandidates(candidateIds: List<String>): Result<Int> {
+        var path = "users/unknown/smsCandidates"
+        return try {
+            val uid = requireUserId()
+            path = "users/$uid/smsCandidates"
+            val chunks = candidateIds.chunked(400)
+            var deleted = 0
+            for (chunk in chunks) {
+                val batch = db.batch()
+                chunk.forEach { id ->
+                    batch.delete(userDoc(uid).collection("smsCandidates").document(id))
+                    deleted++
+                }
+                batch.commit().await()
+            }
+            Result.success(deleted)
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

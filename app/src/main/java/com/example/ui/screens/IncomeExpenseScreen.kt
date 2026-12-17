@@ -148,7 +148,7 @@ fun IncomeExpenseScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     MetricCard(
-                        label = "Period Income",
+                        label = "Money In",
                         value = IndianCurrencyFormatter.formatCompactPaise(m.periodIncomePaise),
                         subtitle = "Yr ${IndianCurrencyFormatter.formatCompactPaise(m.yearlyIncomePaise)}",
                         icon = Icons.AutoMirrored.Rounded.TrendingUp,
@@ -156,7 +156,7 @@ fun IncomeExpenseScreen(
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        label = "Period Expenses",
+                        label = "Money Spent",
                         value = IndianCurrencyFormatter.formatCompactPaise(m.periodExpensesPaise),
                         subtitle = "Yr ${IndianCurrencyFormatter.formatCompactPaise(m.yearlyExpensesPaise)}",
                         icon = Icons.AutoMirrored.Rounded.TrendingDown,
@@ -174,28 +174,28 @@ fun IncomeExpenseScreen(
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         KeyValueRow(
-                            label = "Period Net Savings",
+                            label = "Net Saved",
                             value = IndianCurrencyFormatter.formatPaise(m.monthlySavingsPaise),
                             valueColor = if (m.monthlySavingsPaise >= 0L) financeColors.positive else financeColors.negative,
                             boldValue = true
                         )
                         KeyValueRow(
-                            label = "This Month Fixed / Variable",
+                            label = "This Month Fixed / Flexible",
                             value = "${IndianCurrencyFormatter.formatCompactPaise(spend.fixedExpensesPaise)} / ${IndianCurrencyFormatter.formatCompactPaise(spend.variableExpensesPaise)}"
                         )
                         KeyValueRow(
-                            label = "Spend Pace (Today / Week)",
+                            label = "Spent Today / This Week",
                             value = "${IndianCurrencyFormatter.formatCompactPaise(spend.todaySpendPaise)} / ${IndianCurrencyFormatter.formatCompactPaise(spend.thisWeekSpendPaise)}"
                         )
                         if (uiState.detectedRecurring.isNotEmpty()) {
                             Text(
-                                text = "${uiState.detectedRecurring.size} recurring expense pattern(s) detected — review in Bills & Obligations.",
+                                text = "${uiState.detectedRecurring.size} repeat bill(s) found — review in Bills & Due Dates.",
                                 style = MaterialTheme.typography.labelMedium,
                                 color = MaterialTheme.colorScheme.primary
                             )
                         }
                         Text(
-                            text = "EMI principal repayments are tracked as liability reduction rather than operating expenses.",
+                            text = "Loan EMIs are tracked separately under Loans & EMIs so they aren't counted twice as spending.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )

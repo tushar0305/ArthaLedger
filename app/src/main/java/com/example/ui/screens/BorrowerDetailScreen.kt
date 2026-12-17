@@ -46,11 +46,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.BorrowerSummary
+import com.example.data.model.CapitalDestinationType
 import com.example.data.model.CompoundingFrequency
+import com.example.data.model.FinancialAccount
 import com.example.data.model.InterestType
 import com.example.data.model.LendingRecord
 import com.example.data.model.LendingStatus
 import com.example.data.model.LendingValuation
+import com.example.data.model.LoanUtilizationAnalysis
 import com.example.data.model.RatePeriod
 import com.example.domain.engine.FinanceDateUtils
 import com.example.domain.engine.IndianCurrencyFormatter
@@ -74,6 +77,8 @@ import com.example.ui.theme.MoneyTitleMedium
 @Composable
 fun BorrowerDetailScreen(
     summary: BorrowerSummary,
+    accounts: List<FinancialAccount> = emptyList(),
+    loanUtilizations: List<LoanUtilizationAnalysis> = emptyList(),
     onBack: () -> Unit,
     onAddLendingForBorrower: () -> Unit,
     onRecordRepaymentForLending: (LendingValuation) -> Unit,
@@ -93,6 +98,17 @@ fun BorrowerDetailScreen(
     BackHandler(onBack = onBack)
     val financeColors = LocalFinanceColors.current
     val (pillText, pillBg) = lendingStatusColors(summary.overallStatus)
+
+    val allocationByLendingId = remember(loanUtilizations) {
+        loanUtilizations
+            .flatMap { it.allLinkedAllocations }
+            .filter {
+                CapitalDestinationType.fromRaw(it.allocation.destinationType) == CapitalDestinationType.LENDING &&
+                    !it.allocation.destinationEntityId.isNullOrBlank()
+            }
+            .associateBy { it.allocation.destinationEntityId!! }
+    }
+    val accountById = remember(accounts) { accounts.associateBy { it.id } }
 
     var termsSheetLending by remember { mutableStateOf<LendingRecord?>(null) }
     var statusSheetLending by remember { mutableStateOf<LendingRecord?>(null) }
@@ -233,6 +249,25 @@ fun BorrowerDetailScreen(
                             KeyValueRow("Remaining Principal", IndianCurrencyFormatter.formatPaise(lv.remainingPrincipalPaise), boldValue = true)
                             KeyValueRow("Outstanding Interest", IndianCurrencyFormatter.formatPaise(lv.outstandingInterestPaise), valueColor = financeColors.goldAccent)
                             KeyValueRow("Est. Monthly Interest", IndianCurrencyFormatter.formatPaise(lv.estimatedMonthlyInterestPaise))
+
+                            val linkedAlloc = allocationByLendingId[lv.record.id]
+                            val sourceAccountName = lv.record.sourceAccountId?.let { accountById[it]?.name }
+                            if (linkedAlloc != null) {
+                                KeyValueRow("Money Source", "Loan · ${linkedAlloc.allocation.rootSourceName}")
+                                KeyValueRow(
+                                    label = "Loan Interest Cost",
+                                    value = IndianCurrencyFormatter.formatPaise(linkedAlloc.attributedBorrowingCostPaise),
+                                    valueColor = financeColors.negative
+                                )
+                                KeyValueRow(
+                                    label = "Net Profit After Loan Cost",
+                                    value = IndianCurrencyFormatter.formatPaise(linkedAlloc.netTotalBenefitPaise, showPlusSign = true),
+                                    valueColor = if (linkedAlloc.netTotalBenefitPaise >= 0L) financeColors.positive else financeColors.negative,
+                                    boldValue = true
+                                )
+                            } else if (!sourceAccountName.isNullOrBlank()) {
+                                KeyValueRow("Paid From", sourceAccountName)
+                            }
 
                             Row(
                                 modifier = Modifier.fillMaxWidth(),

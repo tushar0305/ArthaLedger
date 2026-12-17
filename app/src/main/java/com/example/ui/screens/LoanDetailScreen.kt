@@ -182,6 +182,9 @@ fun LoanDetailScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            val linkedAccount = remember(accounts, valuation.loan.paymentAccountId) {
+                                valuation.loan.paymentAccountId?.let { id -> accounts.firstOrNull { it.id == id } }
+                            }
                             KeyValueRow("Original Principal", IndianCurrencyFormatter.formatPaise(valuation.originalPrincipalPaise))
                             KeyValueRow("Principal Repaid", IndianCurrencyFormatter.formatPaise(valuation.principalRepaidPaise), valueColor = financeColors.positive)
                             KeyValueRow("Interest Paid", IndianCurrencyFormatter.formatPaise(valuation.interestPaidPaise))
@@ -191,6 +194,9 @@ fun LoanDetailScreen(
                             KeyValueRow("Remaining Tenure", "${valuation.remainingTenureMonths} month${if (valuation.remainingTenureMonths == 1) "" else "s"}")
                             KeyValueRow("Next EMI Date", valuation.nextEmiDateMillis?.let { FinanceDateUtils.formatDate(it) } ?: "Closed")
                             KeyValueRow("Projected End", FinanceDateUtils.formatDate(valuation.projectedEndDateMillis))
+                            linkedAccount?.let {
+                                KeyValueRow("Linked Bank Account", it.name)
+                            }
                         }
                         ArthaHairlineDivider(insetStart = 16.dp)
                         Row(
@@ -248,8 +254,8 @@ fun LoanDetailScreen(
                 item {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         ArthaSectionLabel(
-                            title = "Fund Utilization & Arbitrage ROI",
-                            actionLabel = "Capital Flow",
+                            title = "Where This Loan Money Went",
+                            actionLabel = "See Money Trail",
                             onAction = onOpenCapitalFlow
                         )
                         ArthaGroupedSurface(
@@ -273,13 +279,13 @@ fun LoanDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "${utilPct.toInt()}% of principal allocated",
+                                        text = "${utilPct.toInt()}% of loan tracked",
                                         style = MaterialTheme.typography.titleSmall
                                     )
                                     if (allocated > 0L) {
                                         val profitable = loanUtilization?.isProfitableToDate ?: (netPl >= 0L)
                                         StatusPill(
-                                            label = loanUtilization?.verdictLabel ?: if (profitable) "Net Profitable" else "Negative Carry",
+                                            label = if (profitable) "Earning More Than Cost" else "Costing More Than Return",
                                             textColor = if (profitable) financeColors.positive else financeColors.negative,
                                             containerColor = if (profitable) financeColors.positiveContainer else financeColors.negativeContainer
                                         )
@@ -289,20 +295,20 @@ fun LoanDetailScreen(
                                     progress = (utilPct / 100f).coerceIn(0f, 1f),
                                     color = if (allocated > 0L) financeColors.goldAccent else MaterialTheme.colorScheme.outline
                                 )
-                                KeyValueRow("Allocated Principal", IndianCurrencyFormatter.formatPaise(allocated), boldValue = true)
-                                KeyValueRow("Unallocated Principal", IndianCurrencyFormatter.formatPaise(unallocated))
+                                KeyValueRow("Tracked / Used", IndianCurrencyFormatter.formatPaise(allocated), boldValue = true)
+                                KeyValueRow("Not Tracked Yet", IndianCurrencyFormatter.formatPaise(unallocated))
                                 if (allocated > 0L) {
-                                    KeyValueRow("Returns Generated (Realized + Accrued + Unrealized)", IndianCurrencyFormatter.formatPaise(returnsGenerated), valueColor = financeColors.positive)
-                                    KeyValueRow("Borrowing Cost To Date (Interest + Fees)", IndianCurrencyFormatter.formatPaise(totalBorrowCost), valueColor = financeColors.negative)
+                                    KeyValueRow("Money Earned", IndianCurrencyFormatter.formatPaise(returnsGenerated), valueColor = financeColors.positive)
+                                    KeyValueRow("Interest & Fees Paid", IndianCurrencyFormatter.formatPaise(totalBorrowCost), valueColor = financeColors.negative)
                                     KeyValueRow(
-                                        label = "Net Arbitrage Profit / Loss",
+                                        label = "Net Gain / Loss",
                                         value = IndianCurrencyFormatter.formatPaise(netPl, showPlusSign = true),
                                         valueColor = if (netPl >= 0L) financeColors.positive else financeColors.negative,
                                         boldValue = true
                                     )
                                 } else {
                                     Text(
-                                        text = "Map where this loan was deployed (business, lending, investments, or expenses) to track whether its returns beat your borrowing cost.",
+                                        text = "Record where you used this loan (business, lending, investments, or expenses) to see if your returns beat your loan interest.",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -366,7 +372,7 @@ fun LoanDetailScreen(
                                 ) {
                                     Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Allocate Funds")
+                                    Text("Track Loan Usage")
                                 }
                                 OutlinedButton(
                                     onClick = onOpenCapitalFlow,
@@ -377,7 +383,7 @@ fun LoanDetailScreen(
                                 ) {
                                     Icon(Icons.Rounded.AccountTree, contentDescription = null, modifier = Modifier.size(16.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Lineage Tree")
+                                    Text("Money Trail")
                                 }
                             }
                         }

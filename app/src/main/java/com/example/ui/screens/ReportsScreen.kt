@@ -112,7 +112,7 @@ fun ReportsScreen(
 
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArthaSectionLabel(title = "Statement Type (${ReportType.entries.size})")
+                    ArthaSectionLabel(title = "Report Type (${ReportType.entries.size})")
                     HorizontalChipPicker(
                         items = ReportType.entries,
                         selected = selectedReport,
@@ -170,7 +170,7 @@ fun ReportsScreen(
             }
 
             item {
-                ArthaSectionLabel(title = "Statement Preview")
+                ArthaSectionLabel(title = "Report Preview")
             }
 
             item {

@@ -67,9 +67,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.material.icons.rounded.Link
 import com.example.data.model.FinancialAccount
 import com.example.data.model.LedgerTransaction
 import com.example.data.model.LedgerTxType
+import com.example.data.model.LendingValuation
+import com.example.data.model.LoanValuation
 import com.example.domain.engine.FinanceDateUtils
 import com.example.domain.engine.IndianCurrencyFormatter
 import com.example.ui.components.ArthaAnimatedCurrency
@@ -102,7 +106,8 @@ private enum class LedgerSortMode(val label: String) {
 @Composable
 fun TransactionsScreen(
     uiState: FinanceUiState,
-    onDeleteTransaction: (LedgerTransaction) -> Unit
+    onDeleteTransaction: (LedgerTransaction) -> Unit,
+    onLinkAsRefund: (refundTx: LedgerTransaction, originalExpense: LedgerTransaction) -> Unit = { _, _ -> }
 ) {
     val financeColors = LocalFinanceColors.current
     var search by remember { mutableStateOf("") }
@@ -303,10 +308,17 @@ fun TransactionsScreen(
         TransactionDetailSheet(
             tx = tx,
             accountLookup = accountLookup,
+            allLedger = uiState.ledger,
+            loans = uiState.loanValuations,
+            lendings = uiState.lendingValuations,
             onDismiss = { activeTx = null },
             onRequestDelete = {
                 activeTx = null
                 confirmDeleteTx = tx
+            },
+            onLinkAsRefund = { originalExpense ->
+                onLinkAsRefund(tx, originalExpense)
+                activeTx = null
             }
         )
     }
@@ -437,8 +449,12 @@ private fun LedgerEntryInsetRow(
 fun TransactionDetailSheet(
     tx: LedgerTransaction,
     accountLookup: Map<String, FinancialAccount>,
+    allLedger: List<LedgerTransaction> = emptyList(),
+    loans: List<LoanValuation> = emptyList(),
+    lendings: List<LendingValuation> = emptyList(),
     onDismiss: () -> Unit,
-    onRequestDelete: () -> Unit
+    onRequestDelete: () -> Unit,
+    onLinkAsRefund: ((LedgerTransaction) -> Unit)? = null
 ) {
     val financeColors = LocalFinanceColors.current
     val txType = LedgerTxType.fromRaw(tx.txType)
@@ -453,6 +469,36 @@ fun TransactionDetailSheet(
         txType == LedgerTxType.ACCOUNT_TRANSFER ||
         txType == LedgerTxType.ADJUSTMENT ||
         txType == LedgerTxType.FEES_AND_CHARGES
+
+    val connectedLabel = remember(tx.relatedEntityId, loans, lendings, accountLookup, allLedger) {
+        val relId = tx.relatedEntityId?.takeIf { it.isNotBlank() } ?: return@remember null
+        loans.firstOrNull { it.loan.id == relId }?.let { return@remember "Loan · ${it.loan.loanName}" }
+        lendings.firstOrNull { it.record.id == relId }?.let { return@remember "Lending · ${it.record.borrowerName}" }
+        accountLookup[relId]?.let { return@remember "Account · ${it.name}" }
+        allLedger.firstOrNull { it.id == relId }?.let { orig ->
+            val label = orig.relatedEntityName?.takeIf { it.isNotBlank() } ?: orig.category
+            return@remember "Refund for $label (${IndianCurrencyFormatter.formatPaise(orig.amountPaise)})"
+        }
+        null
+    }
+
+    var showRefundPicker by remember { mutableStateOf(false) }
+    val recentExpenses = remember(allLedger, tx.id, tx.relatedEntityName, tx.amountPaise) {
+        allLedger
+            .filter { LedgerTxType.fromRaw(it.txType) == LedgerTxType.EXPENSE_PAID && it.id != tx.id }
+            .sortedWith(
+                compareByDescending<LedgerTransaction> { it.amountPaise == tx.amountPaise }
+                    .thenByDescending {
+                        val merch = tx.relatedEntityName?.trim().orEmpty()
+                        merch.isNotEmpty() && (
+                            it.relatedEntityName?.contains(merch, ignoreCase = true) == true ||
+                                it.notes?.contains(merch, ignoreCase = true) == true
+                            )
+                    }
+                    .thenByDescending { it.dateMillis }
+            )
+            .take(12)
+    }
 
     ArthaBottomSheet(
         title = "Transaction Details",
@@ -484,6 +530,9 @@ fun TransactionDetailSheet(
                 KeyValueRow("Category", tx.category)
                 tx.relatedEntityName?.takeIf { it.isNotBlank() }?.let {
                     KeyValueRow("Counterparty", it)
+                }
+                connectedLabel?.let {
+                    KeyValueRow("Connected To", it, valueColor = MaterialTheme.colorScheme.primary, boldValue = true)
                 }
                 KeyValueRow("Payment Method", tx.paymentMethod)
                 tx.accountId?.let { id ->
@@ -527,6 +576,76 @@ fun TransactionDetailSheet(
                     .height(190.dp)
                     .clip(RoundedCornerShape(12.dp))
             )
+        }
+
+        if (txType == LedgerTxType.INCOME_RECEIVED &&
+            tx.relatedEntityId.isNullOrBlank() &&
+            onLinkAsRefund != null &&
+            recentExpenses.isNotEmpty()
+        ) {
+            OutlinedButton(
+                onClick = { showRefundPicker = !showRefundPicker },
+                shape = MaterialTheme.shapes.small,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .defaultMinSize(minHeight = 48.dp)
+                    .testTag("link_refund_toggle_button")
+            ) {
+                Icon(Icons.Rounded.Link, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(8.dp))
+                Text(if (showRefundPicker) "Hide Earlier Purchases" else "Link as refund for an earlier purchase?")
+            }
+            AnimatedVisibility(visible = showRefundPicker) {
+                ArthaGroupedSurface(containerColor = financeColors.surfaceSubtle) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            text = "Select the purchase this refund belongs to:",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                        )
+                        ArthaHairlineDivider(insetStart = 0.dp)
+                        recentExpenses.forEachIndexed { idx, expense ->
+                            val title = expense.relatedEntityName?.takeIf { it.isNotBlank() } ?: expense.category
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable(role = Role.Button) { onLinkAsRefund(expense) }
+                                    .defaultMinSize(minHeight = 48.dp)
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${expense.category} · ${FinanceDateUtils.formatDate(expense.dateMillis)}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = IndianCurrencyFormatter.formatPaise(expense.amountPaise),
+                                    style = MoneyBodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = financeColors.negative
+                                )
+                            }
+                            if (idx < recentExpenses.lastIndex) {
+                                ArthaHairlineDivider(insetStart = 14.dp)
+                            }
+                        }
+                    }
+                }
+            }
         }
 
         if (canDelete) {

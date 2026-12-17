@@ -770,4 +770,367 @@ test("Owner can create and update capitalAllocations, capitalReturns, and expand
   );
 });
 
+test("Owner can manage SMS preferences, CREDIT_CARD/WALLET accounts, categories, smsCandidates, and SMS-enriched ledger/rules while Bob is blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = pastDate(10000);
+  const now = pastDate(1000);
 
+  // UserProfile with SMS preferences
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      appLockEnabled: false,
+      sessionTimeoutMinutes: 15,
+      themeMode: "SYSTEM",
+      reminderLeadDays: 3,
+      smsMonitoringEnabled: true,
+      smsRecordingMode: "REVIEW",
+      smsPreserveEvidence: false,
+      smsLastScanMillis: Date.now() - 5000,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      smsRecordingMode: "AUTOMATIC",
+      smsPreserveEvidence: true,
+      updatedAt: now,
+    })
+  );
+
+  // Reject invalid smsRecordingMode
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      smsRecordingMode: "UNSAFE_MODE",
+      updatedAt: now,
+    })
+  );
+
+  // CREDIT_CARD and WALLET account types
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("accounts")
+      .doc("acc_cc_001")
+      .set({
+        userId: ALICE_UID,
+        name: "HDFC Regalia Credit Card",
+        accountType: "CREDIT_CARD",
+        manualAsset: false,
+        openingBalancePaise: 0,
+        currentBalancePaise: -245000,
+        maskedAccountNumber: "XX9911",
+        valuationDateMillis: Date.now(),
+        archived: false,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("accounts")
+      .doc("acc_wallet_001")
+      .set({
+        userId: ALICE_UID,
+        name: "Amazon Pay Wallet",
+        accountType: "WALLET",
+        manualAsset: false,
+        openingBalancePaise: 150000,
+        currentBalancePaise: 150000,
+        valuationDateMillis: Date.now(),
+        archived: false,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Custom Category CRUD
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("categories")
+      .doc("cat_pets")
+      .set({
+        userId: ALICE_UID,
+        name: "Pet Care",
+        groupType: "EXPENSE",
+        iconKey: "pets",
+        colorHex: "#00796B",
+        subcategories: ["Vet", "Pet Food"],
+        isDefault: false,
+        archived: false,
+        sortOrder: 40,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("categories")
+      .doc("cat_pets")
+      .update({
+        name: "Pets & Vet",
+        subcategories: ["Vet", "Pet Food", "Grooming"],
+        updatedAt: now,
+      })
+  );
+
+  // Reject invalid groupType on category
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("categories")
+      .doc("cat_bad")
+      .set({
+        userId: ALICE_UID,
+        name: "Invalid",
+        groupType: "UNKNOWN_GROUP",
+        iconKey: "tag",
+        colorHex: "#123456",
+        subcategories: [],
+        isDefault: false,
+        archived: false,
+        sortOrder: 1,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Enhanced CategoryRule with FINANCIAL_ACTIVITY, subcategory, matchField, ruleSource
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("categoryRules")
+      .doc("rule_sms_001")
+      .set({
+        userId: ALICE_UID,
+        keyword: "zerodha",
+        category: "Investments",
+        subcategory: "Equity SIP",
+        txDirection: "FINANCIAL_ACTIVITY",
+        matchField: "MERCHANT",
+        ruleSource: "USER_DEFINED",
+        matchCount: 1,
+        active: true,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // Enhanced LedgerTransaction with SMS source metadata
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("ledger")
+      .doc("tx_sms_001")
+      .set({
+        userId: ALICE_UID,
+        txType: "EXPENSE_PAID",
+        amountPaise: 245000,
+        principalPortionPaise: 245000,
+        interestPortionPaise: 0,
+        category: "Shopping",
+        subcategory: "Online Shopping",
+        dateMillis: Date.now(),
+        paymentMethod: "UPI",
+        accountId: "acc_cc_001",
+        relatedEntityName: "Amazon",
+        referenceId: "UTR987654321",
+        recurring: false,
+        recurringDay: 0,
+        sourceType: "SMS_AUTO",
+        sourceFingerprint: "abcdef0123456789abcdef0123456789",
+        confidenceScore: 95,
+        notes: "Debited towards AMAZON",
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // SmsTransactionCandidate create & approve update
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("smsCandidates")
+      .doc("sms_001")
+      .set({
+        userId: ALICE_UID,
+        messageFingerprint: "0123456789abcdef0123456789abcdef",
+        senderAddress: "VM-HDFCBK",
+        bankName: "HDFC Bank",
+        maskedAccountDigits: "1234",
+        matchedAccountId: "acc_cc_001",
+        matchedAccountName: "HDFC Regalia Credit Card",
+        detectedKind: "EXPENSE",
+        lifecycleStatus: "COMPLETED",
+        amountPaise: 245000,
+        availableBalancePaise: 4820000,
+        merchantName: "Amazon",
+        paymentMethod: "DEBIT_CARD",
+        referenceId: "REF12345678",
+        transactionDateMillis: Date.now() - 2000,
+        suggestedCategory: "Shopping",
+        suggestedSubcategory: "Online Shopping",
+        categoryReason: "Matched keyword 'amazon'",
+        description: "Amazon · HDFC Bank XX1234",
+        confidenceScore: 92,
+        aiEnhanced: false,
+        reviewStatus: "AWAITING_REVIEW",
+        userCorrectedCategory: false,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("smsCandidates")
+      .doc("sms_001")
+      .update({
+        suggestedCategory: "Pet Care",
+        reviewStatus: "APPROVED",
+        linkedLedgerTxId: "tx_sms_001",
+        userCorrectedCategory: true,
+        updatedAt: now,
+      })
+  );
+
+  // Reject mutating immutable messageFingerprint on smsCandidates
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("smsCandidates")
+      .doc("sms_001")
+      .update({
+        messageFingerprint: "ffffffffffffffffffffffffffffffff",
+        updatedAt: now,
+      })
+  );
+
+  // Reject invalid detectedKind / lifecycleStatus / reviewStatus
+  await assertFails(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("smsCandidates")
+      .doc("sms_bad")
+      .set({
+        userId: ALICE_UID,
+        messageFingerprint: "11223344556677889900aabbccddeeff",
+        senderAddress: "VM-HDFCBK",
+        detectedKind: "UNKNOWN_KIND",
+        lifecycleStatus: "COMPLETED",
+        amountPaise: 10000,
+        merchantName: "Test",
+        paymentMethod: "UPI",
+        transactionDateMillis: Date.now(),
+        suggestedCategory: "Shopping",
+        categoryReason: "Test",
+        description: "Test",
+        confidenceScore: 80,
+        aiEnhanced: false,
+        reviewStatus: "AWAITING_REVIEW",
+        userCorrectedCategory: false,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  // List queries matching repository observers
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("categories").get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("users").doc(ALICE_UID).collection("smsCandidates").get()
+  );
+
+  // Cross-user isolation blocks Bob
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("categories").get()
+  );
+  await assertFails(
+    bobDb.collection("users").doc(ALICE_UID).collection("smsCandidates").get()
+  );
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("smsCandidates")
+      .doc("sms_001")
+      .update({ reviewStatus: "IGNORED", updatedAt: now })
+  );
+});
+
+test("Owner can link a refund ledger transaction to an original expense via relatedEntityId while Bob is blocked", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const created = pastDate(10000);
+  const now = pastDate(1000);
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("ledger")
+      .doc("tx_refund_001")
+      .set({
+        userId: ALICE_UID,
+        txType: "INCOME_RECEIVED",
+        amountPaise: 149900,
+        principalPortionPaise: 149900,
+        interestPortionPaise: 0,
+        category: "Other Income",
+        dateMillis: Date.now(),
+        paymentMethod: "UPI",
+        relatedEntityName: "Amazon",
+        recurring: false,
+        recurringDay: 0,
+        createdAt: created,
+        updatedAt: created,
+      })
+  );
+
+  await assertSucceeds(
+    aliceDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("ledger")
+      .doc("tx_refund_001")
+      .update({
+        category: "Refunds",
+        relatedEntityId: "tx_expense_001",
+        relatedEntityName: "Refund for Amazon",
+        updatedAt: now,
+      })
+  );
+
+  await assertFails(
+    bobDb
+      .collection("users")
+      .doc(ALICE_UID)
+      .collection("ledger")
+      .doc("tx_refund_001")
+      .update({
+        relatedEntityId: "tx_hijack",
+        updatedAt: now,
+      })
+  );
+});

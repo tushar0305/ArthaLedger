@@ -137,7 +137,7 @@ fun CapitalFlowScreen(
                 .testTag("capital_flow_screen")
         ) {
             ArthaSegmentedControl(
-                items = listOf("Overview", "Lineage", "Loan ROI"),
+                items = listOf("Summary", "Where It Went", "Loan Value"),
                 selectedIndex = selectedTab,
                 onSelect = { selectedTab = it },
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
@@ -275,14 +275,14 @@ private fun CapitalOverviewTab(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = "CAPITAL STRUCTURE",
+                            text = "YOUR MONEY VS BORROWED MONEY",
                             style = ArthaSectionKicker,
                             color = financeColors.goldAccent
                         )
                         StatusPill(
                             label = if (summary.unallocatedLoanCapitalPaise > 0L) {
-                                "Unalloc ${IndianCurrencyFormatter.formatCompactPaise(summary.unallocatedLoanCapitalPaise)}"
-                            } else "Fully Mapped",
+                                "Unassigned ${IndianCurrencyFormatter.formatCompactPaise(summary.unallocatedLoanCapitalPaise)}"
+                            } else "All Tracked",
                             textColor = financeColors.heroOnSurface,
                             containerColor = financeColors.heroOnSurface.copy(alpha = 0.14f)
                         )
@@ -293,7 +293,7 @@ private fun CapitalOverviewTab(
                         verticalAlignment = Alignment.Bottom
                     ) {
                         Column {
-                            Text("Own Capital (Equity)", style = MaterialTheme.typography.labelSmall, color = financeColors.heroMuted)
+                            Text("Your Own Money", style = MaterialTheme.typography.labelSmall, color = financeColors.heroMuted)
                             ArthaAnimatedCurrency(
                                 amountPaise = summary.ownCapitalPaise,
                                 style = MoneyDisplayLarge,
@@ -301,7 +301,7 @@ private fun CapitalOverviewTab(
                             )
                         }
                         Column(horizontalAlignment = Alignment.End) {
-                            Text("Borrowed Capital", style = MaterialTheme.typography.labelSmall, color = financeColors.heroMuted)
+                            Text("Borrowed Money Left", style = MaterialTheme.typography.labelSmall, color = financeColors.heroMuted)
                             Text(
                                 text = IndianCurrencyFormatter.formatCompactPaise(summary.borrowedCapitalOutstandingPaise),
                                 style = MoneyBodyMedium.copy(fontWeight = FontWeight.SemiBold),
@@ -318,7 +318,7 @@ private fun CapitalOverviewTab(
                         trackColor = financeColors.heroOnSurface.copy(alpha = 0.18f)
                     )
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        Text("Own ${(ownRatio * 100).toInt()}%", style = MoneyLabelSmall, color = financeColors.heroMuted)
+                        Text("Your Money ${(ownRatio * 100).toInt()}%", style = MoneyLabelSmall, color = financeColors.heroMuted)
                         Text("Borrowed ${100 - (ownRatio * 100).toInt()}%", style = MoneyLabelSmall, color = financeColors.heroMuted)
                     }
                 }
@@ -329,17 +329,17 @@ private fun CapitalOverviewTab(
         item {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 MetricCard(
-                    label = "Invested Capital",
+                    label = "Invested Money",
                     value = IndianCurrencyFormatter.formatCompactPaise(summary.investedCapitalPaise),
-                    subtitle = "Assets & Business",
+                    subtitle = "Business & assets",
                     icon = Icons.Rounded.TrendingUp,
                     accentColor = financeColors.positive,
                     modifier = Modifier.weight(1f)
                 )
                 MetricCard(
-                    label = "Lent Capital",
+                    label = "Money Lent Out",
                     value = IndianCurrencyFormatter.formatCompactPaise(summary.lentCapitalPaise),
-                    subtitle = "Active principal out",
+                    subtitle = "Still with people",
                     icon = Icons.Rounded.Payments,
                     accentColor = financeColors.goldAccent,
                     modifier = Modifier.weight(1f)
@@ -359,54 +359,54 @@ private fun CapitalOverviewTab(
             ) {
                 Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("Allocate / Trace Capital")
+                Text("Record Where Money Went")
             }
         }
 
         // 4. Capital Performance (Realized vs Accrued vs Unrealized vs Borrowing Cost)
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ArthaSectionLabel(title = "Capital Performance & Returns")
+                ArthaSectionLabel(title = "Cost vs. Money Earned")
                 ArthaGroupedSurface {
                     Column(
                         modifier = Modifier.padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         KeyValueRow(
-                            "Borrowing Cost (To Date)",
+                            "Loan Interest Cost So Far",
                             IndianCurrencyFormatter.formatPaise(summary.totalBorrowingCostToDatePaise),
                             valueColor = financeColors.negative
                         )
                         KeyValueRow(
-                            "Realized Returns (Cash)",
+                            "Cash Earned (In Hand)",
                             IndianCurrencyFormatter.formatPaise(summary.totalRealizedReturnPaise, showPlusSign = true),
                             valueColor = if (summary.totalRealizedReturnPaise >= 0L) financeColors.positive else financeColors.negative,
                             boldValue = true
                         )
                         KeyValueRow(
-                            "Accrued Returns (Pending Interest)",
+                            "Interest Still Due to You",
                             IndianCurrencyFormatter.formatPaise(summary.totalAccruedReturnPaise, showPlusSign = true),
                             valueColor = financeColors.goldAccent
                         )
                         KeyValueRow(
-                            "Unrealized / Paper Valuation Gain",
+                            "Estimated Value Change (Not Sold)",
                             IndianCurrencyFormatter.formatPaise(summary.totalUnrealizedReturnPaise, showPlusSign = true),
                             valueColor = if (summary.totalUnrealizedReturnPaise >= 0L) MaterialTheme.colorScheme.tertiary else financeColors.negative
                         )
                         ArthaHairlineDivider(insetStart = 0.dp)
                         KeyValueRow(
-                            "Net Benefit (Realized Only)",
+                            "Net Profit (Cash Only)",
                             IndianCurrencyFormatter.formatPaise(summary.netRealizedBenefitPaise, showPlusSign = true),
                             valueColor = if (summary.netRealizedBenefitPaise >= 0L) financeColors.positive else financeColors.negative
                         )
                         KeyValueRow(
-                            "Net Benefit (All Returns)",
+                            "Overall Profit / Loss",
                             IndianCurrencyFormatter.formatPaise(summary.netTotalBenefitPaise, showPlusSign = true),
                             valueColor = if (summary.netTotalBenefitPaise >= 0L) financeColors.positive else financeColors.negative,
                             boldValue = true
                         )
                         Text(
-                            text = "Unrealized market gains are strictly separated and never added to available cash liquidity.",
+                            text = "Estimated market value changes are kept separate from your available bank cash.",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -419,7 +419,7 @@ private fun CapitalOverviewTab(
         if (summary.utilizationByPurpose.isNotEmpty()) {
             item {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ArthaSectionLabel(title = "Utilization by Purpose")
+                    ArthaSectionLabel(title = "Used For")
                     ArthaGroupedSurface {
                         summary.utilizationByPurpose.forEachIndexed { idx, b ->
                             Column(
@@ -467,7 +467,7 @@ private fun CapitalOverviewTab(
         // 6. Filters & Allocations List
         item {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                ArthaSectionLabel(title = "Capital Allocations (${filteredAllocations.size})")
+                ArthaSectionLabel(title = "Money Uses (${filteredAllocations.size})")
                 if (summary.lineageGroups.isNotEmpty()) {
                     HorizontalChipPicker(
                         items = listOf<String?>(null) + summary.lineageGroups.map { it.rootSourceId },
@@ -491,9 +491,9 @@ private fun CapitalOverviewTab(
             item {
                 EmptyFinanceState(
                     icon = Icons.Rounded.AccountTree,
-                    title = "No capital allocations yet",
-                    description = "Track how loans, savings, or redemptions are deployed across business, investments, lending, or reserves.",
-                    actionLabel = "Allocate Capital",
+                    title = "No money uses recorded yet",
+                    description = "Track where your loans or savings went — business, investments, lending to someone, or reserves.",
+                    actionLabel = "Record Where Money Went",
                     onAction = onAllocateClick
                 )
             }
@@ -623,7 +623,7 @@ private fun CapitalLineageTab(
         item {
             ArthaBanner(
                 icon = Icons.Rounded.AccountTree,
-                text = "Multi-Hop Fund Lineage traces money from origin (Loan or Account) through every transfer to final utilization without double-counting.",
+                text = "Follow every rupee from its starting loan or bank account through each transfer without counting the same money twice.",
                 tint = MaterialTheme.colorScheme.primary
             )
         }
@@ -632,9 +632,9 @@ private fun CapitalLineageTab(
             item {
                 EmptyFinanceState(
                     icon = Icons.AutoMirrored.Rounded.CallSplit,
-                    title = "No fund lineage trees yet",
-                    description = "Allocate proceeds from a loan or account to build a visual rupee-by-rupee capital flow map.",
-                    actionLabel = "Create First Allocation",
+                    title = "No money paths yet",
+                    description = "Record where money from a loan or account went to see a step-by-step map.",
+                    actionLabel = "Record First Use",
                     onAction = onAllocateClick
                 )
             }
@@ -833,12 +833,12 @@ private fun LoanRoiArbitrageTab(
                             }
 
                             ArthaHairlineDivider(insetStart = 0.dp)
-                            KeyValueRow("Borrowing Cost (To Date)", IndianCurrencyFormatter.formatPaise(la.totalBorrowingCostToDatePaise), valueColor = financeColors.negative)
-                            KeyValueRow("Projected Full-Tenure Cost", IndianCurrencyFormatter.formatPaise(la.totalProjectedBorrowingCostPaise))
-                            KeyValueRow("Realized Cash Returns", IndianCurrencyFormatter.formatPaise(la.totalRealizedReturnPaise, showPlusSign = true), valueColor = financeColors.positive)
-                            KeyValueRow("Accrued + Unrealized Returns", IndianCurrencyFormatter.formatPaise(la.totalAccruedReturnPaise + la.totalUnrealizedReturnPaise, showPlusSign = true), valueColor = financeColors.goldAccent)
+                            KeyValueRow("Loan Interest Cost So Far", IndianCurrencyFormatter.formatPaise(la.totalBorrowingCostToDatePaise), valueColor = financeColors.negative)
+                            KeyValueRow("Full-Term Loan Cost", IndianCurrencyFormatter.formatPaise(la.totalProjectedBorrowingCostPaise))
+                            KeyValueRow("Cash Returns Earned", IndianCurrencyFormatter.formatPaise(la.totalRealizedReturnPaise, showPlusSign = true), valueColor = financeColors.positive)
+                            KeyValueRow("Pending Interest + Value Change", IndianCurrencyFormatter.formatPaise(la.totalAccruedReturnPaise + la.totalUnrealizedReturnPaise, showPlusSign = true), valueColor = financeColors.goldAccent)
                             KeyValueRow(
-                                "Net Arbitrage Benefit",
+                                "Net Gain / Loss vs. Loan Cost",
                                 IndianCurrencyFormatter.formatPaise(la.netArbitrageTotalPaise, showPlusSign = true),
                                 valueColor = if (la.netArbitrageTotalPaise >= 0L) financeColors.positive else financeColors.negative,
                                 boldValue = true
@@ -853,7 +853,7 @@ private fun LoanRoiArbitrageTab(
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                 ) {
-                                    Text("Allocate Proceeds")
+                                    Text("Track Money Use")
                                 }
                                 OutlinedButton(
                                     onClick = { onOpenLoan(la.loanValuation.loan.id) },
@@ -862,7 +862,7 @@ private fun LoanRoiArbitrageTab(
                                         .weight(1f)
                                         .defaultMinSize(minHeight = 48.dp)
                                 ) {
-                                    Text("Loan Detail")
+                                    Text("Loan Details")
                                 }
                             }
                         }

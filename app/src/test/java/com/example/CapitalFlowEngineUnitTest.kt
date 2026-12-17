@@ -221,4 +221,95 @@ class CapitalFlowEngineUnitTest {
         assertEquals(16_000_00L, res.simulatedReallocationDeltaPaise)
         assertTrue(res.simulatedNetWorthDeltaPaise > 0L)
     }
+
+    @Test
+    fun loanToLendingLineageTracksRealizedAndAccruedInterestAgainstLoanCost() {
+        val now = FinanceDateUtils.startOfDay(System.currentTimeMillis())
+        val start = now - 180L * 86_400_000L
+
+        val emi = LoanEmiEngine.calculateEmiPaise(2_00_000_00L, 1200L, 24, LoanCalcMethod.REDUCING_BALANCE)
+        val loan = LoanRecord(
+            id = "loan_lend_src",
+            userId = "u1",
+            loanName = "Axis Personal Loan",
+            lenderName = "Axis Bank",
+            originalPrincipalPaise = 2_00_000_00L,
+            disbursementDateMillis = start,
+            interestRateBps = 1200L,
+            tenureMonths = 24L,
+            emiAmountPaise = emi,
+            emiStartDateMillis = start + 30L * 86_400_000L
+        )
+        val loanVal = LoanEmiEngine.evaluateLoan(loan, emptyList(), now)
+
+        val lending = com.example.data.model.LendingRecord(
+            id = "lnd_from_loan",
+            userId = "u1",
+            borrowerId = "brw_1",
+            borrowerName = "Vikram",
+            principalPaise = 1_00_000_00L,
+            lendingDateMillis = start,
+            interestApplicable = true,
+            interestRateBps = 200L, // 2% monthly = 24% p.a.
+            ratePeriod = com.example.data.model.RatePeriod.MONTHLY.name,
+            interestType = com.example.data.model.InterestType.SIMPLE.name
+        )
+        val repayment = com.example.data.model.RepaymentRecord(
+            id = "rep_from_loan",
+            userId = "u1",
+            lendingId = lending.id,
+            borrowerId = "brw_1",
+            borrowerName = "Vikram",
+            amountPaise = 6_000_00L,
+            principalAllocatedPaise = 0L,
+            interestAllocatedPaise = 6_000_00L,
+            repaymentDateMillis = start + 90L * 86_400_000L
+        )
+        val lendingVal = com.example.domain.engine.LendingInterestEngine.evaluateLending(
+            record = lending,
+            allRepayments = listOf(repayment),
+            asOfDateMillis = now
+        )
+
+        val allocLending = CapitalAllocation(
+            id = "alloc_lending_1",
+            userId = "u1",
+            rootSourceType = CapitalSourceType.LOAN.name,
+            rootSourceId = loan.id,
+            rootSourceName = loan.loanName,
+            sourceType = CapitalSourceType.LOAN.name,
+            sourceId = loan.id,
+            sourceName = loan.loanName,
+            destinationType = CapitalDestinationType.LENDING.name,
+            destinationEntityId = lending.id,
+            destinationName = "Vikram",
+            amountPaise = 1_00_000_00L,
+            allocationDateMillis = start,
+            returnMethod = CapitalReturnMethod.SIMPLE_INTEREST.name,
+            expectedReturnRateBps = 2400L,
+            status = CapitalAllocationStatus.ACTIVE.name
+        )
+
+        val summary = CapitalFlowEngine.buildDashboardSummary(
+            metrics = DashboardMetrics(
+                totalLiabilitiesPaise = loanVal.principalOutstandingPaise,
+                totalOutstandingLoansPaise = loanVal.principalOutstandingPaise
+            ),
+            accounts = emptyList(),
+            loanValuations = listOf(loanVal),
+            lendingValuations = listOf(lendingVal),
+            allocations = listOf(allocLending),
+            returnEvents = emptyList(),
+            asOfMillis = now
+        )
+
+        assertEquals(1, summary.loanAnalyses.size)
+        val loanUtil = summary.loanAnalyses.first()
+        assertEquals(1_00_000_00L, loanUtil.allocatedPaise)
+        assertEquals(1_00_000_00L, loanUtil.unallocatedPaise)
+        assertEquals(lendingVal.interestReceivedPaise, loanUtil.totalRealizedReturnPaise)
+        assertEquals(lendingVal.outstandingInterestPaise, loanUtil.totalAccruedReturnPaise)
+        assertTrue(loanUtil.totalCombinedReturnPaise > loanUtil.totalBorrowingCostToDatePaise)
+        assertTrue(loanUtil.isProfitableToDate)
+    }
 }

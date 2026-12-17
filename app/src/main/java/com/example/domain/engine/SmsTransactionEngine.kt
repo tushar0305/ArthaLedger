@@ -97,29 +97,29 @@ object SmsTransactionEngine {
     )
 
     private val bankIdentifiers: List<Pair<Regex, String>> = listOf(
-        Regex("""\bhdfc\b""", RegexOption.IGNORE_CASE) to "HDFC Bank",
-        Regex("""\b(sbi|state bank|sbipsg|sbiinb|sbyono)\b""", RegexOption.IGNORE_CASE) to "SBI",
-        Regex("""\bicici\b""", RegexOption.IGNORE_CASE) to "ICICI Bank",
-        Regex("""\baxis\b""", RegexOption.IGNORE_CASE) to "Axis Bank",
-        Regex("""\bkotak\b""", RegexOption.IGNORE_CASE) to "Kotak Bank",
-        Regex("""\bidfc\b""", RegexOption.IGNORE_CASE) to "IDFC FIRST Bank",
-        Regex("""\bindusind\b""", RegexOption.IGNORE_CASE) to "IndusInd Bank",
-        Regex("""\byes\s*bank|\byesbnk\b""", RegexOption.IGNORE_CASE) to "Yes Bank",
-        Regex("""\bpnb|punjab national\b""", RegexOption.IGNORE_CASE) to "PNB",
-        Regex("""\bbob|bank of baroda\b""", RegexOption.IGNORE_CASE) to "Bank of Baroda",
-        Regex("""\bcanara\b""", RegexOption.IGNORE_CASE) to "Canara Bank",
-        Regex("""\bunion bank\b""", RegexOption.IGNORE_CASE) to "Union Bank",
-        Regex("""\bfederal\b""", RegexOption.IGNORE_CASE) to "Federal Bank",
-        Regex("""\brbl\b""", RegexOption.IGNORE_CASE) to "RBL Bank",
-        Regex("""\bamex|american express\b""", RegexOption.IGNORE_CASE) to "American Express",
-        Regex("""\bstandard chartered|\bscb\b""", RegexOption.IGNORE_CASE) to "Standard Chartered",
-        Regex("""\bhsbc\b""", RegexOption.IGNORE_CASE) to "HSBC",
-        Regex("""\bau\s*bank|au\s*small\b""", RegexOption.IGNORE_CASE) to "AU Small Finance Bank",
-        Regex("""\bpaytm\b""", RegexOption.IGNORE_CASE) to "Paytm",
-        Regex("""\bphonepe\b""", RegexOption.IGNORE_CASE) to "PhonePe",
-        Regex("""\bgpay|google\s*pay\b""", RegexOption.IGNORE_CASE) to "Google Pay",
-        Regex("""\bamazon\s*pay\b""", RegexOption.IGNORE_CASE) to "Amazon Pay",
-        Regex("""\bcred\b""", RegexOption.IGNORE_CASE) to "CRED"
+        Regex("""\b(hdfc|hdfcbk|hdfccc|hdfcbn)\b""", RegexOption.IGNORE_CASE) to "HDFC Bank",
+        Regex("""\b(sbi|state bank|sbipsg|sbiinb|sbyono|sbicrd|sbiums|cbssbi)\b""", RegexOption.IGNORE_CASE) to "SBI",
+        Regex("""\b(icici|icicib|icicic)\b""", RegexOption.IGNORE_CASE) to "ICICI Bank",
+        Regex("""\b(axis|axisbk|axiscc)\b""", RegexOption.IGNORE_CASE) to "Axis Bank",
+        Regex("""\b(kotak|kotakb|kmbl)\b""", RegexOption.IGNORE_CASE) to "Kotak Bank",
+        Regex("""\b(idfc|idfcfb|idfcbk)\b""", RegexOption.IGNORE_CASE) to "IDFC FIRST Bank",
+        Regex("""\b(indusind|indusb|indusl)\b""", RegexOption.IGNORE_CASE) to "IndusInd Bank",
+        Regex("""\b(yes\s*bank|yesbnk|yesbk)\b""", RegexOption.IGNORE_CASE) to "Yes Bank",
+        Regex("""\b(pnb|punjab national|pnbsms|pnbbnk)\b""", RegexOption.IGNORE_CASE) to "PNB",
+        Regex("""\b(bob|bank of baroda|bobsms|bobtxns|bobcrd)\b""", RegexOption.IGNORE_CASE) to "Bank of Baroda",
+        Regex("""\b(canara|canbnk)\b""", RegexOption.IGNORE_CASE) to "Canara Bank",
+        Regex("""\b(union bank|uboi|unionb)\b""", RegexOption.IGNORE_CASE) to "Union Bank",
+        Regex("""\b(federal|fedbnk)\b""", RegexOption.IGNORE_CASE) to "Federal Bank",
+        Regex("""\b(rbl|rblbnk|rblcrd)\b""", RegexOption.IGNORE_CASE) to "RBL Bank",
+        Regex("""\b(amex|american express|amexin)\b""", RegexOption.IGNORE_CASE) to "American Express",
+        Regex("""\b(standard chartered|scb|scbank)\b""", RegexOption.IGNORE_CASE) to "Standard Chartered",
+        Regex("""\b(hsbc|hsbcin)\b""", RegexOption.IGNORE_CASE) to "HSBC",
+        Regex("""\b(au\s*bank|au\s*small|aubank)\b""", RegexOption.IGNORE_CASE) to "AU Small Finance Bank",
+        Regex("""\b(paytm|paytmb|pytm)\b""", RegexOption.IGNORE_CASE) to "Paytm",
+        Regex("""\b(phonepe|phonpe)\b""", RegexOption.IGNORE_CASE) to "PhonePe",
+        Regex("""\b(gpay|google\s*pay|gpayin)\b""", RegexOption.IGNORE_CASE) to "Google Pay",
+        Regex("""\b(amazon\s*pay|amzpay)\b""", RegexOption.IGNORE_CASE) to "Amazon Pay",
+        Regex("""\b(cred|credin|credcl)\b""", RegexOption.IGNORE_CASE) to "CRED"
     )
 
     private data class KeywordRule(
@@ -134,6 +134,7 @@ object SmsTransactionEngine {
         KeywordRule(listOf("salary", "payroll", "monthly pay", "stipend", "wages"), "Salary", "Monthly Salary", CategoryGroupType.INCOME),
         KeywordRule(listOf("interest credited", "int.pd", "sb int", "fd interest", "quarterly interest"), "Interest Income", "Bank Interest", CategoryGroupType.INCOME),
         KeywordRule(listOf("dividend", "mutual fund redemption", "capital gain"), "Investment Returns", "Dividends", CategoryGroupType.INCOME),
+        KeywordRule(listOf("rent received", "rental income", "tenant"), "Rental Income", "House Rent", CategoryGroupType.INCOME),
         KeywordRule(listOf("refund", "refunded", "cashback", "reversal credit"), "Refunds", "Merchant Refund", CategoryGroupType.INCOME),
 
         // Expense keywords
@@ -144,6 +145,7 @@ object SmsTransactionEngine {
         KeywordRule(listOf("irctc", "makemytrip", "goibibo", "indigo", "air india", "vistara", "akasa", "spicejet", "oyo", "airbnb", "cleartrip", "yatra", "redbus", "agoda", "booking.com", "hotel", "flight"), "Travel", "Flights"),
         KeywordRule(listOf("bescom", "tata power", "adani electricity", "mseb", "mahavitaran", "bses", "airtel", "jio", "vodafone", "bsnl", "act fibernet", "hathway", "broadband", "electricity", "water bill", "indane", "bharatgas", "hp gas", "mahanagar gas", "piped gas", "recharge"), "Utilities", "Electricity"),
         KeywordRule(listOf("netflix", "spotify", "amazon prime", "hotstar", "disney", "youtube premium", "apple.com/bill", "google one", "icloud", "chatgpt", "openai", "notion", "linkedin", "sonyliv", "zee5", "jiohotstar"), "Subscriptions", "Streaming"),
+        KeywordRule(listOf("lic ", "hdfc life", "icici prudential", "max life", "sbi life", "acko", "policybazaar", "star health", "hdfc ergo", "niva bupa", "care health", "insurance premium"), "Insurance", "Health Insurance"),
         KeywordRule(listOf("apollo", "1mg", "tata 1mg", "pharmeasy", "medplus", "netmeds", "hospital", "clinic", "pharmacy", "diagnostic", "lal path", "thyrocare", "practo", "manipal", "fortis", "max health"), "Healthcare", "Pharmacy"),
         KeywordRule(listOf("bookmyshow", "pvr", "inox", "cinepolis", "steam", "playstation", "xbox", "cinema", "concert"), "Entertainment", "Movies"),
         KeywordRule(listOf("udemy", "coursera", "unacademy", "school", "college", "university", "tuition", "books", "kindle"), "Education", "Courses"),

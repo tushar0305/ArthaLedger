@@ -102,9 +102,9 @@ fun AccountsAssetsScreen(
                         modifier = Modifier.weight(1f)
                     )
                     MetricCard(
-                        label = "Manual Assets",
+                        label = "Investments & Assets",
                         value = IndianCurrencyFormatter.formatCompactPaise(m.totalManualAssetsPaise),
-                        subtitle = "Gold, FD, Investments",
+                        subtitle = "Gold, FD, Mutual Funds",
                         icon = Icons.Rounded.Diamond,
                         accentColor = financeColors.goldAccent,
                         modifier = Modifier.weight(1f)
@@ -173,8 +173,8 @@ fun AccountsAssetsScreen(
                     item {
                         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                             ArthaSectionLabel(
-                                title = "Investments & Manual Assets",
-                                actionLabel = "Capital Flow",
+                                title = "Investments & Assets",
+                                actionLabel = "Where Money Goes",
                                 onAction = onOpenCapitalFlow
                             )
                             ArthaGroupedSurface {
@@ -315,7 +315,7 @@ private fun UpdateValuationSheet(
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = if (account.manualAsset) "Update Asset Valuation" else "Reconcile Account Balance",
+        title = if (account.manualAsset) "Update Current Value" else "Update Account Balance",
         subtitle = "${account.name} · Current ${IndianCurrencyFormatter.formatPaise(account.currentBalancePaise)}",
         onDismiss = onDismiss
     ) {

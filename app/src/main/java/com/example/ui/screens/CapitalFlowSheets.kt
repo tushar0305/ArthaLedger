@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -106,6 +107,7 @@ fun AllocateCapitalSheet(
     var alsoMoveCash by remember { mutableStateOf(false) }
     var cashFromId by remember { mutableStateOf(liquidAccounts.firstOrNull()?.id) }
     var cashToId by remember { mutableStateOf(assetAccounts.firstOrNull()?.id ?: liquidAccounts.lastOrNull()?.id) }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val selectedLoanAnalysis = loanAnalyses.firstOrNull { it.loanValuation.loan.id == selectedLoanId }
@@ -119,11 +121,11 @@ fun AllocateCapitalSheet(
     }
 
     ArthaBottomSheet(
-        title = if (preselectedParentAllocation != null) "Chain / Re-allocate Capital" else "Allocate Capital",
-        subtitle = "Link where money came from to how it is utilized without double-counting balances.",
+        title = if (preselectedParentAllocation != null) "Use This Money Elsewhere" else "Track Where Money Was Used",
+        subtitle = "Connect where money came from to where it went — balances won't be counted twice.",
         onDismiss = onDismiss
     ) {
-        Text("1. Funding Source", style = MaterialTheme.typography.titleSmall)
+        Text("1. Where did the money come from?", style = MaterialTheme.typography.titleSmall)
         HorizontalChipPicker(
             items = listOf(
                 CapitalSourceType.LOAN,
@@ -200,7 +202,7 @@ fun AllocateCapitalSheet(
             )
         }
 
-        Text("2. Destination / Purpose", style = MaterialTheme.typography.titleSmall)
+        Text("2. Where was it used?", style = MaterialTheme.typography.titleSmall)
         HorizontalChipPicker(
             items = CapitalDestinationType.entries,
             selected = destinationType,
@@ -281,88 +283,98 @@ fun AllocateCapitalSheet(
                 .testTag("alloc_amount_input")
         )
 
-        Text("3. Return Tracking Method", style = MaterialTheme.typography.titleSmall)
-        HorizontalChipPicker(
-            items = CapitalReturnMethod.entries,
-            selected = returnMethod,
-            labelOf = { it.label },
-            onSelect = { returnMethod = it }
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (expected return rate, date, cash move & notes)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
 
-        if (returnMethod == CapitalReturnMethod.SIMPLE_INTEREST || returnMethod == CapitalReturnMethod.COMPOUND_INTEREST) {
-            OutlinedTextField(
-                value = expectedRateText,
-                onValueChange = { expectedRateText = it },
-                label = { Text("Expected Annual Return (% p.a., e.g. 15)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
-        } else if (returnMethod == CapitalReturnMethod.FIXED_RETURN) {
-            OutlinedTextField(
-                value = fixedReturnText,
-                onValueChange = { fixedReturnText = it },
-                label = { Text("Fixed Expected Return Amount (₹)") },
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                singleLine = true,
-                shape = MaterialTheme.shapes.small,
-                modifier = Modifier.fillMaxWidth()
-            )
-        }
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Text("How to Track Returns", style = MaterialTheme.typography.titleSmall)
+                HorizontalChipPicker(
+                    items = CapitalReturnMethod.entries,
+                    selected = returnMethod,
+                    labelOf = { it.label },
+                    onSelect = { returnMethod = it }
+                )
 
-        DatePickerField("Allocation Date", allocationDateMillis, { allocationDateMillis = it })
-
-        OutlinedTextField(
-            value = purpose,
-            onValueChange = { purpose = it },
-            label = { Text("Purpose / Tag (Optional)") },
-            singleLine = true,
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        if (liquidAccounts.isNotEmpty() && activeAccounts.size >= 2) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Also move balance between accounts", style = MaterialTheme.typography.titleSmall)
-                    Text(
-                        "Logs an internal transfer (not income/expense)",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                if (returnMethod == CapitalReturnMethod.SIMPLE_INTEREST || returnMethod == CapitalReturnMethod.COMPOUND_INTEREST) {
+                    OutlinedTextField(
+                        value = expectedRateText,
+                        onValueChange = { expectedRateText = it },
+                        label = { Text("Expected Yearly Return (% p.a., e.g. 15)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                } else if (returnMethod == CapitalReturnMethod.FIXED_RETURN) {
+                    OutlinedTextField(
+                        value = fixedReturnText,
+                        onValueChange = { fixedReturnText = it },
+                        label = { Text("Fixed Expected Profit Amount (₹)") },
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
+                        singleLine = true,
+                        shape = MaterialTheme.shapes.small,
+                        modifier = Modifier.fillMaxWidth()
                     )
                 }
-                Switch(checked = alsoMoveCash, onCheckedChange = { alsoMoveCash = it })
-            }
-            if (alsoMoveCash) {
-                Text("Debit From Account", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                HorizontalChipPicker(
-                    items = liquidAccounts,
-                    selected = liquidAccounts.firstOrNull { it.id == cashFromId } ?: liquidAccounts.first(),
-                    labelOf = { "${it.name} (${IndianCurrencyFormatter.formatCompactPaise(it.currentBalancePaise)})" },
-                    onSelect = { cashFromId = it.id }
+
+                DatePickerField("Date", allocationDateMillis, { allocationDateMillis = it })
+
+                OutlinedTextField(
+                    value = purpose,
+                    onValueChange = { purpose = it },
+                    label = { Text("Tag / Purpose (Optional)") },
+                    singleLine = true,
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
                 )
-                Text("Credit To Account / Asset", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                HorizontalChipPicker(
-                    items = activeAccounts,
-                    selected = activeAccounts.firstOrNull { it.id == cashToId } ?: activeAccounts.first(),
-                    labelOf = { it.name },
-                    onSelect = { cashToId = it.id }
+
+                if (liquidAccounts.isNotEmpty() && activeAccounts.size >= 2) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Also move balance between accounts", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Updates balances without counting as spending",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = alsoMoveCash, onCheckedChange = { alsoMoveCash = it })
+                    }
+                    if (alsoMoveCash) {
+                        Text("Take Money From", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalChipPicker(
+                            items = liquidAccounts,
+                            selected = liquidAccounts.firstOrNull { it.id == cashFromId } ?: liquidAccounts.first(),
+                            labelOf = { "${it.name} (${IndianCurrencyFormatter.formatCompactPaise(it.currentBalancePaise)})" },
+                            onSelect = { cashFromId = it.id }
+                        )
+                        Text("Put Money Into", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        HorizontalChipPicker(
+                            items = activeAccounts,
+                            selected = activeAccounts.firstOrNull { it.id == cashToId } ?: activeAccounts.first(),
+                            labelOf = { it.name },
+                            onSelect = { cashToId = it.id }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
         }
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Notes (Optional)") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
-        )
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
@@ -441,7 +453,7 @@ fun AllocateCapitalSheet(
                 .height(50.dp)
                 .testTag("submit_capital_allocation_button")
         ) {
-            Text("Save Capital Allocation")
+            Text("Save Money Use")
         }
     }
 }
@@ -487,14 +499,15 @@ fun RecordCapitalEventSheet(
     var reinvestDestName by remember { mutableStateOf("") }
     var reinvestRateText by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
+    var showMoreOptions by remember { mutableStateOf(false) }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     ArthaBottomSheet(
-        title = "Manage Capital · ${allocation.destinationName}",
-        subtitle = "Origin: ${allocation.rootSourceName} · Active ${IndianCurrencyFormatter.formatPaise(activePrincipal)}",
+        title = "Update Money Use · ${allocation.destinationName}",
+        subtitle = "From: ${allocation.rootSourceName} · Remaining ${IndianCurrencyFormatter.formatPaise(activePrincipal)}",
         onDismiss = onDismiss
     ) {
-        Text("Action Type", style = MaterialTheme.typography.titleSmall)
+        Text("What happened?", style = MaterialTheme.typography.titleSmall)
         HorizontalChipPicker(
             items = CapitalReturnEventType.entries,
             selected = eventType,
@@ -609,15 +622,25 @@ fun RecordCapitalEventSheet(
             )
         }
 
-        DatePickerField("Event Date", eventDateMillis, { eventDateMillis = it })
-
-        OutlinedTextField(
-            value = notes,
-            onValueChange = { notes = it },
-            label = { Text("Notes (Optional)") },
-            shape = MaterialTheme.shapes.small,
-            modifier = Modifier.fillMaxWidth()
+        SheetMoreOptionsToggle(
+            expanded = showMoreOptions,
+            label = "More options (date & notes)",
+            onToggle = { showMoreOptions = !showMoreOptions }
         )
+
+        AnimatedVisibility(visible = showMoreOptions) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                DatePickerField("Date", eventDateMillis, { eventDateMillis = it })
+
+                OutlinedTextField(
+                    value = notes,
+                    onValueChange = { notes = it },
+                    label = { Text("Notes (Optional)") },
+                    shape = MaterialTheme.shapes.small,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
 
         if (errorMsg != null) {
             Text(errorMsg!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)

@@ -113,7 +113,8 @@ fun rememberNavigationChromeState(uiState: FinanceUiState): NavigationChromeStat
         uiState.borrowerSummaries,
         uiState.obligations,
         uiState.loanValuations,
-        uiState.proactiveAlerts
+        uiState.proactiveAlerts,
+        uiState.smsReviewMetrics.awaitingReviewCount
     ) {
         val badgeMap = buildMap<AppSection, NavBadge> {
             val overdueBorrowers = uiState.borrowerSummaries.count {
@@ -173,6 +174,18 @@ fun rememberNavigationChromeState(uiState: FinanceUiState): NavigationChromeStat
                         count = highAlerts,
                         tone = if (hasCritical) NavBadgeTone.CRITICAL else NavBadgeTone.WARNING,
                         description = "$highAlerts financial alerts"
+                    )
+                )
+            }
+
+            val awaitingSms = uiState.smsReviewMetrics.awaitingReviewCount
+            if (awaitingSms > 0) {
+                put(
+                    AppSection.SMS_REVIEW,
+                    NavBadge(
+                        count = awaitingSms,
+                        tone = NavBadgeTone.WARNING,
+                        description = "$awaitingSms SMS transactions awaiting review"
                     )
                 )
             }
@@ -327,7 +340,7 @@ fun ArthaSidebarContent(
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
-                        text = "Personal Financial Command",
+                        text = "Personal Money Manager",
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontFamily = BodyFontFamily,
                             fontWeight = FontWeight.Normal,
@@ -420,7 +433,7 @@ fun ArthaSidebarContent(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "Net Worth",
+                    text = "Own Minus Owe",
                     style = MaterialTheme.typography.labelSmall.copy(
                         fontFamily = BodyFontFamily,
                         fontWeight = FontWeight.Medium,

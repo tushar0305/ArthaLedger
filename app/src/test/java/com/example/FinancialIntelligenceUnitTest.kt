@@ -326,4 +326,69 @@ class FinancialIntelligenceUnitTest {
         assertTrue(assessment.first().feasibleAtCurrentRate)
         assertTrue(assessment.first().statusLabel.contains("On Track"))
     }
+
+    @Test
+    fun purchaseRefundPairingComputesTrueNetSpending() {
+        val now = dateMillis(2026, 6, 20)
+        val ledger = listOf(
+            LedgerTransaction(
+                id = "sal_1",
+                txType = LedgerTxType.INCOME_RECEIVED.name,
+                amountPaise = 100_000_00L,
+                category = "Salary",
+                dateMillis = dateMillis(2026, 6, 1)
+            ),
+            LedgerTransaction(
+                id = "exp_amazon_linked",
+                txType = LedgerTxType.EXPENSE_PAID.name,
+                amountPaise = 15_000_00L,
+                category = "Shopping",
+                relatedEntityName = "Amazon",
+                dateMillis = dateMillis(2026, 6, 10)
+            ),
+            LedgerTransaction(
+                id = "ref_amazon_linked",
+                txType = LedgerTxType.INCOME_RECEIVED.name,
+                amountPaise = 5_000_00L,
+                category = "Refunds",
+                relatedEntityId = "exp_amazon_linked",
+                relatedEntityName = "Refund for Amazon",
+                dateMillis = dateMillis(2026, 6, 12)
+            ),
+            LedgerTransaction(
+                id = "exp_flipkart_unlinked",
+                txType = LedgerTxType.EXPENSE_PAID.name,
+                amountPaise = 4_000_00L,
+                category = "Shopping",
+                relatedEntityName = "Flipkart",
+                dateMillis = dateMillis(2026, 6, 14)
+            ),
+            LedgerTransaction(
+                id = "ref_flipkart_unlinked",
+                txType = LedgerTxType.INCOME_RECEIVED.name,
+                amountPaise = 4_000_00L,
+                category = "Refunds",
+                relatedEntityName = "Flipkart",
+                dateMillis = dateMillis(2026, 6, 16)
+            ),
+            LedgerTransaction(
+                id = "exp_food",
+                txType = LedgerTxType.EXPENSE_PAID.name,
+                amountPaise = 6_000_00L,
+                category = "Food",
+                relatedEntityName = "Swiggy",
+                dateMillis = dateMillis(2026, 6, 18)
+            )
+        )
+
+        val intel = FinancialIntelligenceEngine.computeSpendingIntelligence(ledger, now)
+        // Gross: 15k + 4k + 6k = 25k; Refunds matched: 5k + 4k = 9k; Net spend: 16k
+        assertEquals(25_000_00L, intel.grossThisMonthSpendPaise)
+        assertEquals(9_000_00L, intel.thisMonthRefundedPaise)
+        assertEquals(16_000_00L, intel.thisMonthSpendPaise)
+        val shoppingNet = intel.categoryBreakdown.first { it.category == "Shopping" }.currentMonthPaise
+        assertEquals(10_000_00L, shoppingNet)
+        // Savings rate = (100k - 16k) / 100k = 84%
+        assertEquals(84f, intel.savingsRatePercent, 0.5f)
+    }
 }

@@ -396,7 +396,11 @@ object FinancialAnalyticsEngine {
 
         // Capital deployment arbitrage simulation (non-mutating)
         val deployLoan = loans.firstOrNull { it.loan.id == input.deployFromLoanId }
-        val deployHorizonDays = (horizon * 30L).coerceAtLeast(30L)
+        val deployHorizonDays = if (horizon % 12 == 0 && horizon > 0) {
+            (horizon / 12L) * 365L
+        } else {
+            ((horizon * 365L) / 12L).coerceAtLeast(30L)
+        }
         val deployBorrowRateBps = deployLoan?.loan?.interestRateBps ?: 0L
         val deployReturnRateBps = (input.deployExpectedAnnualReturnPercent * 100f).toLong().coerceIn(0L, 100000L)
         val deployMethod = com.example.data.model.CapitalReturnMethod.fromRaw(input.deployReturnMethod)
